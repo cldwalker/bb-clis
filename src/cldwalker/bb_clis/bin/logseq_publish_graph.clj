@@ -298,12 +298,20 @@
       (if (:url node) (link-html node) (escape-html (:title node))))
     :else (escape-html (pr-str v))))
 
+(defn- unescape-newlines
+  "Replaces literal \\n in `s` with newlines. Descriptions imported from
+  schema.org have them"
+  [s]
+  (str/replace s "\\n" "\n"))
+
 (defn- property-html
   "Renders a property as its name and values. Block values are a nested list"
   [ctx [k v]]
   (let [{blocks true values false}
         (group-by #(boolean (and (map? %) (:build/property-value %)))
-                  (if (set? v) (sort-by str v) [v]))]
+                  (if (set? v) (sort-by str v) [v]))
+        values (cond->> values
+                 (= :logseq.property/description k) (map #(cond-> % (string? %) unescape-newlines)))]
     (str "<li><span class=\"property-name\">" (ident-html ctx k (name k)) "</span>: "
          (str/join ", " (map #(value-html ctx %) values))
          (blocks-html ctx blocks)
@@ -491,7 +499,7 @@
   with page refs and markdown links replaced by their titles"
   [ctx page]
   (when-let [description (get-in page [:build/properties :logseq.property/description])]
-    (-> (plain-title ctx description #{})
+    (-> (plain-title ctx (unescape-newlines description) #{})
         (str/replace #"\[([^\]]+)\]\(https?://[^)\s]+\)" "$1")
         (str/replace #"\s+" " ")
         str/trim)))

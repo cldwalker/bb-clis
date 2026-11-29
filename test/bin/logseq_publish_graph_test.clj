@@ -24,7 +24,10 @@
   where City has two parents"
   {:classes {:schema.class/Thing (schema-class "Thing")
              :schema.class/CreativeWork (schema-class "CreativeWork" "Thing")
-             :schema.class/Article (schema-class "Article" "CreativeWork")
+             ;; Descriptions imported from schema.org have literal \n
+             :schema.class/Article (assoc-in (schema-class "Article" "CreativeWork")
+                                             [:build/properties :logseq.property/description]
+                                             "An article.\\n\\nSee also blogs.")
              :schema.class/Place (schema-class "Place" "Thing")
              :schema.class/AdministrativeArea (schema-class "AdministrativeArea" "Place")
              :schema.class/City (schema-class "City" "AdministrativeArea" "Place")
@@ -114,6 +117,9 @@
         {:keys [body] :as article} (posts "Article.md")]
     (testing "class posts are previews so they stay out of the index, archive and feeds"
       (is (true? (:preview article))))
+    (testing "literal \\n in a class description display as line breaks"
+      (is (str/includes? body "An article.<br><br>See also blogs."))
+      (is (= "An article. See also blogs." (:description article))))
     (testing "a class post counts what it tags, skipping blocks under tasks"
       (is (str/includes? body "<p class=\"class-count\">2 entities</p>"))
       (is (not (str/includes? body "chore"))))
