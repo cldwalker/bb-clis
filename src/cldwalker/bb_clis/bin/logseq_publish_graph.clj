@@ -714,17 +714,30 @@
     entities (conj "--entities" (str entities))
     body (conj "--body" body)))
 
+(defn- run-quickblog
+  "Runs `bb quickblog` with `args` in `dir`. Its output is only shown when
+  `verbose` or when it fails"
+  [dir verbose args]
+  (let [cmd (into ["bb" "quickblog"] args)]
+    (if verbose
+      (apply shell {:dir (str dir)} cmd)
+      (let [{:keys [exit out err]} (apply shell {:dir (str dir) :out :string :err :string :continue true} cmd)]
+        (when-not (zero? exit)
+          (print out)
+          (binding [*out* *err*] (print err) (flush))
+          (cli-util/error "bb quickblog" (first args) "failed with exit code" exit))))))
+
 (defn- write-posts
   "Writes `posts` with `bb quickblog new`, or only lists them when `pretend`,
   and reports created journals, pages, classes and blocks and tasks hidden from
   them and from `unpublished` journals"
-  [posts unpublished dir pretend]
+  [posts unpublished dir {:keys [pretend verbose]}]
   (let [template-file (str (io/file (io/resource post-template)))
         counts (frequencies (map :type posts))]
     (doseq [post posts]
       (if pretend
         (println "Would create" (str (post-path dir post)))
-        (apply shell {:dir (str dir)} (quickblog-new-args template-file post))))
+        (run-quickblog dir verbose (drop 2 (quickblog-new-args template-file post)))))
     (println (if pretend "Would create" "Created")
              (str (get counts :journal 0) " journals, " (get counts :page 0) " pages and "
                   (get counts :class 0) " classes with")
@@ -762,15 +775,34 @@
     (remove-stale-summaries dir all-posts pretend)
     (when-not pretend
       (run! #(fs/delete-if-exists (post-path dir %)) (filter summary-post? new-posts)))
-    (write-posts new-posts unpublished dir pretend)
+    (write-posts new-posts unpublished dir opts)
     (when (seq existing)
       (println "Skipped" (count existing) "posts that already exist"))))
 
-(defn- run-quickblog [dir pretend & args]
-  (let [cmd (into ["bb" "quickblog"] args)]
-    (if pretend
-      (println "Would run" (pr-str (str/join " " cmd)) "in" (str dir))
-      (apply shell {:dir (str dir)} cmd))))
+(defn- run-site-quickblog
+  "Runs `bb quickblog` `cmd` on the site in `dir`, or only reports it when `pretend`"
+  [dir {:keys [pretend verbose]} cmd]
+  (if pretend
+    (println "Would run" (pr-str (str "bb quickblog " cmd)) "in" (str dir))
+    (run-quickblog dir verbose [cmd])))
+
+(def ^:private html-page-markers
+  "Text that only a rendered html page of the given type has. Journal and page
+  posts link to their quickblog tag page and class posts have their count"
+  {:journal "tags/journal.html"
+   :page "tags/page.html"
+   :class "class=\"class-count\""})
+
+(defn- site-stats
+  "Counts a site's rendered html pages in public/ by type"
+  [dir]
+  (let [contents (map (comp slurp fs/file) (fs/glob (fs/path dir "public") "*.html"))]
+    (into {:html (count contents)}
+          (map (fn [[type marker]] [type (count (filter #(str/includes? % marker) contents))]))
+          html-page-markers)))
+
+(defn- stats-message [{:keys [html journal page class]}]
+  (str html " html pages: " journal " journals, " page " pages and " class " classes"))
 
 (defn- rebuild [{:keys [dir pretend args] :as opts}]
   (let [dir (site-dir dir)
@@ -781,14 +813,19 @@
         existing-files (filter fs/exists? (map #(post-path dir %) posts))
         ;; quickblog watch's cache, which clean doesn't remove
         watch-cache-dir (fs/path dir ".work" "dev")]
-    (run-quickblog dir pretend "clean")
+    (run-site-quickblog dir opts "clean")
     (remove-stale-summaries dir all-posts pretend)
     (if pretend
       (println "Would delete" (count existing-files) "posts and" (str watch-cache-dir))
       (do (run! fs/delete existing-files)
           (fs/delete-tree watch-cache-dir)))
-    (write-posts publish unpublished dir pretend)
-    (run-quickblog dir pretend "render")))
+    (write-posts publish unpublished dir opts)
+    (run-site-quickblog dir opts "render")
+    (when-not pretend
+      (println (str "Generated " (stats-message (site-stats dir)))))))
+
+(defn- stats [{:keys [dir]}]
+  (println (stats-message (site-stats (site-dir dir)))))
 
 (def ^:private common-spec
   {:graph {:alias :g
@@ -802,6 +839,9 @@
    :pretend {:alias :n
              :coerce :boolean
              :desc "Only report what would be done"}
+   :verbose {:alias :v
+             :coerce :boolean
+             :desc "Show bb quickblog's output, which is otherwise only shown when it fails"}
    :fresh {:alias :f
            :coerce :boolean
            :desc "Export the graph even if ~/logseq/graphs/GRAPH/graph.edn exists"}
@@ -824,7 +864,11 @@
     :doc "Recreate posts for all or the given journals, pages and classes and
   render the site from scratch: runs `bb quickblog clean`, deletes their posts
   and watch's cache, creates them and runs `bb quickblog render`. Other posts
-  are left alone. Stop `bb quickblog watch` first."}])
+  are left alone. Stop `bb quickblog watch` first."}
+   {:cmds ["stats"]
+    :fn (fn [{:keys [opts]}] (stats opts))
+    :spec (select-keys common-spec [:dir])
+    :doc "Count the site's rendered html pages in public/ by journal, page and class"}])
 
 (defn -main [& args]
   (cli/dispatch table args {:prog "logseq-publish-graph" :help true}))

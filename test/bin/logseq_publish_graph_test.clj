@@ -196,3 +196,20 @@
         (is (fs/exists? current-file))
         (is (fs/exists? page-file)))
       (finally (fs/delete-tree dir)))))
+
+(deftest site-stats
+  (let [dir (fs/create-temp-dir)
+        public (fs/create-dirs (fs/path dir "public"))
+        tag-link #(str "<a href=\"tags/" % ".html\">" % "</a>")]
+    (try
+      (spit (fs/file public "2026-05-10.html") (tag-link "journal"))
+      (spit (fs/file public "2026-05-11.html") (tag-link "journal"))
+      (spit (fs/file public "durham.html") (tag-link "page"))
+      (spit (fs/file public "Article.html") "<p class=\"class-count\">2 entities</p>")
+      (spit (fs/file public "index.html") "<h1>Home</h1>")
+      (fs/create-dirs (fs/path public "tags"))
+      (spit (fs/file public "tags" "journal.html") (tag-link "journal"))
+      (testing "counts top-level html pages by the markers only their type has"
+        (is (= "5 html pages: 2 journals, 1 pages and 1 classes"
+               (#'publish/stats-message (#'publish/site-stats dir)))))
+      (finally (fs/delete-tree dir)))))
