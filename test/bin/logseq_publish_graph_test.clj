@@ -200,16 +200,27 @@
 (deftest site-stats
   (let [dir (fs/create-temp-dir)
         public (fs/create-dirs (fs/path dir "public"))
-        tag-link #(str "<a href=\"tags/" % ".html\">" % "</a>")]
+        posts (graph-posts-by-file)
+        tag-link #(str "<a href=\"tags/" % ".html\">" % "</a>")
+        row #(str "<tr><td><a href=\"" %1 "\">x</a></td><td>" %2 "</td><td>2026-06-01</td></tr>")]
     (try
       (spit (fs/file public "2026-05-10.html") (tag-link "journal"))
       (spit (fs/file public "2026-05-11.html") (tag-link "journal"))
       (spit (fs/file public "durham.html") (tag-link "page"))
-      (spit (fs/file public "Article.html") "<p class=\"class-count\">2 entities</p>")
       (spit (fs/file public "index.html") "<h1>Home</h1>")
+      ;; Schema class pages: Article tags 2 blocks and City tags Durham
+      (doseq [[file post] posts
+              :when (= :class (:type post))]
+        (spit (fs/file public (str (fs/strip-ext file) ".html")) (:body post)))
+      (spit (fs/file public "Genre.html")
+            (str "<a href=\"https://tagaholic.me/schema/Genre.html\">url</a>"
+                 "<p class=\"class-count\">2 entities</p>"
+                 (row "durham.html" "Page") (row "2026-05-11.html" "Journal")))
       (fs/create-dirs (fs/path public "tags"))
       (spit (fs/file public "tags" "journal.html") (tag-link "journal"))
-      (testing "counts top-level html pages by the markers only their type has"
-        (is (= "5 html pages: 2 journals, 1 pages and 1 classes"
+      (testing "counts top-level html pages by type, class pages by index and distinct tagged entities"
+        (is (= (str "11 html pages: 2 journals, 1 pages, 7 classes and 1 others\n"
+                    "7 classes: 1 tagaholic.me, 6 schema\n"
+                    "4 entities: 2 pages, 2 blocks")
                (#'publish/stats-message (#'publish/site-stats dir)))))
       (finally (fs/delete-tree dir)))))

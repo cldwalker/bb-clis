@@ -463,14 +463,19 @@
                       (class-parents classes ident))))]
     (reduce #(visit %1 #{} %2) #{} idents)))
 
+(defn- read-indexes
+  "Class and property indexes by site, which [[ident-link]] links idents to"
+  []
+  {"schema" (read-resource-edn "schema-org-index.edn")
+   "tagaholic" (read-resource-edn "tagaholic-me-index.edn")})
+
 (defn- graph-context
   "Context for rendering `export`'s posts and links between them"
   [graph export]
   (let [pages (map :page (:pages-and-blocks export))
         titles (journal-titles graph)
         aliases (alias-uuids export)
-        ctx {:indexes {"schema" (read-resource-edn "schema-org-index.edn")
-                       "tagaholic" (read-resource-edn "tagaholic-me-index.edn")}
+        ctx {:indexes (read-indexes)
              :classes (:classes export)
              :journal-titles titles
              :journal-days (zipmap (vals titles) (keys titles))
@@ -793,16 +798,53 @@
    :page "tags/page.html"
    :class "class=\"class-count\""})
 
-(defn- site-stats
-  "Counts a site's rendered html pages in public/ by type"
-  [dir]
-  (let [contents (map (comp slurp fs/file) (fs/glob (fs/path dir "public") "*.html"))]
-    (into {:html (count contents)}
-          (map (fn [[type marker]] [type (count (filter #(str/includes? % marker) contents))]))
-          html-page-markers)))
+(defn- class-namespace
+  "Graph namespace e.g. :schema of the first of `indexes` with a class named
+  `class-name` whose url a class page's `html` links to, or nil when none do.
+  Urls tell apart classes with the same name in different indexes"
+  [indexes class-name html]
+  (some (fn [index]
+          (when-let [url (get-in index [:classes (keyword class-name) :build/properties :url])]
+            (when (str/includes? html (str "href=\"" (escape-html url) "\""))
+              (:graph-namespace index))))
+        indexes))
 
-(defn- stats-message [{:keys [html journal page class]}]
-  (str html " html pages: " journal " journals, " page " pages and " class " classes"))
+(def ^:private entity-row-re
+  "Matches a class post's table row, capturing its entity's url and type"
+  #"<tr><td><a[^>]* href=\"([^\"]*)\">.*?</a></td><td>(Page|Journal|Block)</td>")
+
+(defn- class-pages-stats
+  "Counts `class-pages`, a map of class names to their html, by the index
+  their class is from, in index order with classes from no index last, and
+  counts the distinct pages and blocks they tag. Journals count as pages"
+  [class-pages]
+  (let [indexes (map (read-indexes) ["tagaholic" "schema"])
+        namespaces (frequencies (map (fn [[class-name html]] (class-namespace indexes class-name html))
+                                     class-pages))
+        ;; An entity tagged with several classes is in each of their tables
+        entity-types (into {} (mapcat #(map (fn [[_ url type]] [url type]) (re-seq entity-row-re (val %))))
+                           class-pages)]
+    {:class-namespaces (cond-> (mapv #(let [ns (:graph-namespace %)] [(name ns) (get namespaces ns 0)])
+                                     indexes)
+                         (namespaces nil) (conj ["others" (namespaces nil)]))
+     :entities (frequencies (map #(if (= "Block" %) :block :page) (vals entity-types)))}))
+
+(defn- site-stats
+  "Counts a site's rendered html pages in public/ by type, along with
+  [[class-pages-stats]]"
+  [dir]
+  (let [files (into {} (map (juxt #(fs/strip-ext (fs/file-name %)) (comp slurp fs/file)))
+                    (fs/glob (fs/path dir "public") "*.html"))]
+    (merge {:html (count files)}
+           (update-vals html-page-markers (fn [marker] (count (filter #(str/includes? % marker) (vals files)))))
+           (class-pages-stats (filter #(str/includes? (val %) (:class html-page-markers)) files)))))
+
+(defn- stats-message [{:keys [html journal page class class-namespaces entities]}]
+  (let [{pages :page blocks :block :or {pages 0 blocks 0}} entities]
+    (str html " html pages: " journal " journals, " page " pages, " class " classes and "
+         (- html journal page class) " others\n"
+         class " classes: " (str/join ", " (map (fn [[label n]] (str n " " label)) class-namespaces)) "\n"
+         (+ pages blocks) " entities: " pages " pages, " blocks " blocks")))
 
 (defn- rebuild [{:keys [dir pretend args] :as opts}]
   (let [dir (site-dir dir)
@@ -868,7 +910,9 @@
    {:cmds ["stats"]
     :fn (fn [{:keys [opts]}] (stats opts))
     :spec (select-keys common-spec [:dir])
-    :doc "Count the site's rendered html pages in public/ by journal, page and class"}])
+    :doc "Count the site's rendered html pages in public/ by journal, page,
+  class and other, its class pages by the index their class is from and the
+  pages and blocks they tag"}])
 
 (defn -main [& args]
   (cli/dispatch table args {:prog "logseq-publish-graph" :help true}))
