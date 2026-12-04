@@ -179,22 +179,29 @@
                               (assoc post :summary (#'publish/summary-post? post))))
     file))
 
-(deftest remove-stale-summaries
+(deftest remove-stale-posts
   (let [dir (fs/create-temp-dir)
         _ (fs/create-dirs (fs/path dir "posts"))
         current {:type :class :file "Article.md" :title "Article" :date "2026-06-01" :tags [] :body "<p>x</p>"}
         stale-file (render-post-file dir (assoc current :file "Gone.md" :title "Gone"))
         current-file (render-post-file dir current)
-        page-file (render-post-file dir {:type :page :file "durham.md" :title "Durham" :date "2026-06-01" :tags ["page"]})]
+        page-file (render-post-file dir {:type :page :file "durham.md" :title "Durham" :date "2026-06-01" :tags ["page"]})
+        other-file (render-post-file dir {:file "hello.md" :title "Hello" :date "2026-06-01" :tags ["page" "misc"]})]
     (try
       (testing "pretend only reports stale class posts"
-        (is (str/includes? (with-out-str (#'publish/remove-stale-summaries dir [current] true)) "Gone.md"))
+        (is (str/includes? (with-out-str (#'publish/remove-stale-posts dir [current] #'publish/summary-file? true))
+                           "Gone.md"))
         (is (fs/exists? stale-file)))
       (testing "deletes class posts that aren't current and leaves other posts alone"
-        (with-out-str (#'publish/remove-stale-summaries dir [current] false))
+        (with-out-str (#'publish/remove-stale-posts dir [current] #'publish/summary-file? false))
         (is (not (fs/exists? stale-file)))
         (is (fs/exists? current-file))
         (is (fs/exists? page-file)))
+      (testing "graph-file? also deletes page posts that aren't current but not posts written by hand"
+        (with-out-str (#'publish/remove-stale-posts dir [current] #'publish/graph-file? false))
+        (is (not (fs/exists? page-file)))
+        (is (fs/exists? current-file))
+        (is (fs/exists? other-file)))
       (finally (fs/delete-tree dir)))))
 
 (deftest site-stats

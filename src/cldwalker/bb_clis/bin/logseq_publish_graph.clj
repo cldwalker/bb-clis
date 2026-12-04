@@ -19,7 +19,8 @@
     they're left out of the index, archive, tags and feeds. They're always
     recreated and ones for classes no longer in the graph's posts are deleted.
 
-  `rebuild` recreates posts and re-renders the whole site.
+  `rebuild` recreates posts, deletes posts of journals, pages and classes no
+  longer in the graph and re-renders the whole site.
 
   Graph data comes from ~/logseq/graphs/GRAPH/graph.edn when it exists, which
   logseq-graph-backup writes, and otherwise from `logseq graph export`. Journal
@@ -749,22 +750,33 @@
              (reduce + (map :blocks posts)) "blocks in" (str (fs/path dir "posts")))
     (println "Hid" (reduce + (map :tasks (concat posts unpublished))) "tasks")))
 
+(defn- post-headers
+  "Header lines of a post file, which end at its first blank line"
+  [file]
+  (with-open [rdr (io/reader (fs/file file))]
+    (doall (take-while (complement str/blank?) (line-seq rdr)))))
+
 (defn- summary-file?
   "Whether a post file has the Logseq-summary header that class and classes
   posts are written with"
   [file]
-  (with-open [rdr (io/reader (fs/file file))]
-    (boolean (some #(re-matches #"Logseq-summary:\s*true" %)
-                   (take-while (complement str/blank?) (line-seq rdr))))))
+  (boolean (some #(re-matches #"Logseq-summary:\s*true" %) (post-headers file))))
 
-(defn- remove-stale-summaries
-  "Deletes class and classes posts in `dir` that aren't in `all-posts`, e.g. for
-  classes that no longer tag anything, or only lists them when `pretend`"
-  [dir all-posts pretend]
-  (let [current (set (map (comp str/lower-case :file) (filter summary-post? all-posts)))
+(defn- graph-file?
+  "Whether a post file is a class or classes post or, by its only tag, a
+  journal or page post"
+  [file]
+  (boolean (some #(re-matches #"Logseq-summary:\s*true|Tags:\s*(journal|page)\s*" %) (post-headers file))))
+
+(defn- remove-stale-posts
+  "Deletes posts in `dir` that `stale-file?` and that aren't in `all-posts`,
+  e.g. for classes that no longer tag anything or for deleted pages, or only
+  lists them when `pretend`"
+  [dir all-posts stale-file? pretend]
+  (let [current (set (map (comp str/lower-case :file) all-posts))
         stale (->> (fs/glob (fs/path dir "posts") "*.md")
                    (remove #(contains? current (str/lower-case (fs/file-name %))))
-                   (filter summary-file?)
+                   (filter stale-file?)
                    (sort-by str))]
     (doseq [file stale]
       (if pretend
@@ -777,7 +789,7 @@
         {publish true unpublished false} (group-by :publish? (select-posts all-posts args))
         {existing true new-posts false}
         (group-by #(and (not (summary-post? %)) (fs/exists? (post-path dir %))) publish)]
-    (remove-stale-summaries dir all-posts pretend)
+    (remove-stale-posts dir all-posts summary-file? pretend)
     (when-not pretend
       (run! #(fs/delete-if-exists (post-path dir %)) (filter summary-post? new-posts)))
     (write-posts new-posts unpublished dir opts)
@@ -856,7 +868,7 @@
         ;; quickblog watch's cache, which clean doesn't remove
         watch-cache-dir (fs/path dir ".work" "dev")]
     (run-site-quickblog dir opts "clean")
-    (remove-stale-summaries dir all-posts pretend)
+    (remove-stale-posts dir all-posts graph-file? pretend)
     (if pretend
       (println "Would delete" (count existing-files) "posts and" (str watch-cache-dir))
       (do (run! fs/delete existing-files)
@@ -904,9 +916,10 @@
     :spec common-spec
     :args->opts (repeat :args)
     :doc "Recreate posts for all or the given journals, pages and classes and
-  render the site from scratch: runs `bb quickblog clean`, deletes their posts
-  and watch's cache, creates them and runs `bb quickblog render`. Other posts
-  are left alone. Stop `bb quickblog watch` first."}
+  render the site from scratch: runs `bb quickblog clean`, deletes their posts,
+  posts of journals, pages and classes no longer in the graph and watch's cache,
+  creates them and runs `bb quickblog render`. Other posts are left alone. Stop
+  `bb quickblog watch` first."}
    {:cmds ["stats"]
     :fn (fn [{:keys [opts]}] (stats opts))
     :spec (select-keys common-spec [:dir])
