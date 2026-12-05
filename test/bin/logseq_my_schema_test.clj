@@ -163,8 +163,8 @@
 
 (def ^:private update-entries
   {:SoftwareSourceCode {:build/alias [:Repository :Repo]}
-   :Service {:build/properties {:tagaholic.me/meta "New note"}}
-   :Text {:build/alias [:String] :build/properties {:tagaholic.me/meta "Same note"}}
+   :Service {:build/properties {:tagaholic.me.property/meta "New note"}}
+   :Text {:build/alias [:String] :build/properties {:tagaholic.me.property/meta "Same note"}}
    :Brand {:build/alias [:Make]}})
 
 (def ^:private code-uuid #uuid "00000000-0000-0000-0000-000000000001")
@@ -177,7 +177,7 @@
   (#'my-schema/build-update-edn
    index
    (for [[k entry] (sort-by key update-entries)]
-     (#'my-schema/update-target k (keyword "schema.class" (name k)) entry #'my-schema/schema-org-property-key->ident))
+     (#'my-schema/update-target k (keyword "schema.class" (name k)) entry identity))
    {:uuids (cond-> {:schema.class/SoftwareSourceCode code-uuid
                     :schema.class/Service service-uuid
                     :schema.class/Text #uuid "00000000-0000-0000-0000-000000000003"}
@@ -223,7 +223,7 @@
                  index
                  [(#'my-schema/update-target :about :schema.property/about
                                              {:logseq.property/ui-position :block-right}
-                                             #'my-schema/schema-org-property-key->ident)]
+                                             identity)]
                  {:uuids {:schema.property/about about-uuid}
                   :attributes {:schema.property/about attributes}}))]
     (testing "updates a changed ui-position through the property page's :build/properties"
@@ -313,7 +313,7 @@
                                                :build/properties {:url "https://tagaholic.me/schema/owner.html"}}}}
               :my-schema-org {:graph-namespace :schema
                               :classes {:Person {:build/alias [:Human]
-                                                 :build/properties {:tagaholic.me/meta "A note"}}}
+                                                 :build/properties {:tagaholic.me.property/meta "A note"}}}
                               :properties {}}}
              (#'my-schema/build-index dir))))))
 

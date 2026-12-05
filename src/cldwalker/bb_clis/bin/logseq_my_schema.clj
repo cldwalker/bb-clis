@@ -220,7 +220,7 @@
   schema-org-index.edn"
   [props]
   (when (get props "meta")
-    {:tagaholic.me/meta (get props "meta")}))
+    {(my-property-ident :meta) (get props "meta")}))
 
 (defn- split-schema-org-matches
   "Splits `entries` into `[local matched]` by whether a page's `url::` is in
@@ -717,22 +717,12 @@
         (= :classes index-key) (schema-class-ident k)
         :else (schema-property-ident k)))
 
-(def ^:private schema-org-meta-key
-  "my-schema-org-index.edn's `:build/properties` key for a meta note"
-  :tagaholic.me/meta)
-
-(defn- schema-org-property-key->ident
-  "Returns the graph property ident of my-schema-org-index.edn
-  `:build/properties` key `k`"
-  [k]
-  (if (= schema-org-meta-key k) (my-property-ident :meta) k))
-
 (def ^:private schema-update-name-candidates
   "Completion candidates for `schema-update` args, described by their aliases
   or meta"
   (mapv (fn [[k v]]
           (let [desc (or (some->> (seq (:build/alias v)) (map name) (str/join ", ") (str "alias: "))
-                         (get-in v [:build/properties schema-org-meta-key]))]
+                         (get-in v [:build/properties (my-property-ident :meta)]))]
             (cond-> {:value (symbol (name k))}
               desc (assoc :description desc))))
         (concat (:classes my-schema-org-index) (:properties my-schema-org-index))))
@@ -923,7 +913,7 @@
   in `:graph` (see [[run-update]])"
   [args {:keys [type] :as opts}]
   (run-update (for [[index-key k entry] (select-schema-update-entries (type->index-keys type) args)]
-                (update-target k (schema-org-ident index-key k) entry schema-org-property-key->ident))
+                (update-target k (schema-org-ident index-key k) entry identity))
               opts))
 
 (defn- schema-update-command [{{:keys [args] :as opts} :opts}]
