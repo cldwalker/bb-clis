@@ -255,7 +255,7 @@
 (def ^:private index-path "resources/tagaholic-me-index.edn")
 (def ^:private my-schema-org-index-path "resources/my-schema-org-index.edn")
 
-(def ^:private index-overrides
+(def ^:private ^:large-vars/data-var index-overrides
   "Entries merged over the merged graphs' indexes, keyed like a [[build-index]]
   result. An override's keys replace an entry's, so [[index-conflicts]] skips
   them and an override can add an entry missing from some or all graphs. A
