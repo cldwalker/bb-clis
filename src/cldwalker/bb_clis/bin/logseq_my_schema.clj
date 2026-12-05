@@ -261,9 +261,15 @@
   them and an override can add an entry missing from some or all graphs. A
   `:classes` or `:properties` map's `::dissoc` vector lists entries to remove"
   {:tagaholic
-   {:classes {::dissoc [:Class :Property]
+   {:classes {::dissoc [:Class :Property :StringWithRefs :DateRef]
               :LargeLanguageModel
-              {:build/alias [:LLM]}}
+              {:build/alias [:LLM]}
+              :Prison
+              {:block/title "Prison"
+               :build/properties
+               {:url "https://tagaholic.me/schema/Prison.html"
+                :meta "Thought about putting this under CivicStructure but LocalBusiness is probably more common"}
+               :build/class-extends [:schema.class/LocalBusiness]}}
     :properties {::dissoc [:via :type :sameAs :domainIncludes :rangeIncludes :parent]
                  :referrerURL
                  {:block/title "referrerURL",

@@ -21,6 +21,13 @@
    {:url "https://tagaholic.me/schema/PersonalRepo.html"},
    :build/alias [:PRepo],
    :build/class-extends [:schema.class/SoftwareSourceCode]},
+  :Prison
+  {:block/title "Prison",
+   :build/properties
+   {:url "https://tagaholic.me/schema/Prison.html",
+    :meta
+    "Thought about putting this under CivicStructure but LocalBusiness is probably more common"},
+   :build/class-extends [:schema.class/LocalBusiness]},
   :LogseqConcept
   {:block/title "LogseqConcept",
    :build/properties
@@ -264,12 +271,6 @@
     :schema.property/sameAs
     "https://en.wikipedia.org/wiki/Text_editor"},
    :build/class-extends [:schema.class/SoftwareApplication]},
-  :DateRef
-  {:block/title "DateRef",
-   :build/properties
-   {:url "https://tagaholic.me/schema/DateRef.html",
-    :logseq.property/description "Date as a page ref"},
-   :build/class-extends [:schema.class/DataType]},
   :Ebook
   {:block/title "Ebook",
    :build/properties {:url "https://tagaholic.me/schema/Ebook.html"},
@@ -352,13 +353,6 @@
    :build/properties
    {:url "https://tagaholic.me/schema/LogseqPlugin.html"},
    :build/class-extends [:schema.class/SoftwareSourceCode]},
-  :StringWithRefs
-  {:block/title "StringWithRefs",
-   :build/properties
-   {:url "https://tagaholic.me/schema/StringWithRefs.html",
-    :logseq.property/description
-    "String that can have page references"},
-   :build/class-extends [:schema.class/DataType]},
   :PKMApp
   {:block/title "PKM App",
    :build/properties {:url "https://tagaholic.me/schema/PKM App.html"},
