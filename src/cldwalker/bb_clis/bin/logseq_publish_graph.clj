@@ -14,10 +14,11 @@
     Its body is the page's properties and its tags are beside its title.
   * A post per class that tags a published page or block and per class they
     extend, named after the class e.g. Article.md. It has breadcrumbs up to its
-    root class and a sortable table of what it tags. A classes.md post has the
-    class hierarchy and a sortable table of classes. These are preview posts so
-    they're left out of the index, archive, tags and feeds. They're always
-    recreated and ones for classes no longer in the graph's posts are deleted.
+    root class and a sortable table of what it tags and their page refs. A
+    classes.md post has the class hierarchy and a sortable table of classes.
+    These are preview posts so they're left out of the index, archive, tags and
+    feeds. They're always recreated and ones for classes no longer in the
+    graph's posts are deleted.
 
   `rebuild` recreates posts, deletes posts of journals, pages and classes no
   longer in the graph and re-renders the whole site.
@@ -30,6 +31,7 @@
   (:require [babashka.cli :as cli]
             [babashka.fs :as fs]
             [babashka.process :refer [shell]]
+            [cheshire.core :as json]
             [cldwalker.bb-clis.cli :as cli-util]
             [cldwalker.bb-clis.util.logseq :as logseq-util]
             [clojure.edn :as edn]
@@ -244,13 +246,37 @@
                    (plain-title ctx (:title node) (conj seen ref))
                    match))))
 
+(defn- ref-title
+  "Title of a page ref's `node` with the refs in it replaced by their titles"
+  [ctx ref node]
+  (plain-title ctx (:title node) #{ref}))
+
 (defn- ref-html [ctx ref]
   (if-let [node (ref-node ctx ref)]
-    (let [title (plain-title ctx (:title node) #{ref})]
+    (let [title (ref-title ctx ref node)]
       (if (:url node)
         (link-html (assoc node :title title))
         (escape-html title)))
     (escape-html (str "[[" ref "]]"))))
+
+(defn- ref-target
+  "What a page ref's text refers to: its uuid or, for a title, its page's uuid
+  when the page has one and otherwise the title"
+  [ctx ref]
+  (or (parse-uuid ref)
+      (some-> (get-in ctx [:pages-by-name (str/lower-case ref)]) :block/uuid)
+      ref))
+
+(defn- entity-refs
+  "Distinct [[ref-target]]s of the page refs in a page or block's title and
+  description, in the order they appear"
+  [ctx {:block/keys [title] :as ent}]
+  (->> [title (get-in ent [:build/properties :logseq.property/description])]
+       (filter string?)
+       (mapcat #(map second (re-seq ref-re %)))
+       (map #(ref-target ctx %))
+       distinct
+       vec))
 
 (def ^:private inline-re
   "Matches a page ref, a markdown link or a url"
@@ -432,18 +458,26 @@
                 (seq (:build/tags block)) (cons block))))
           blocks))
 
+(defn- tagged-entity
+  "Map of a journal or `page`, or of a journal's `block`, with its :tags and its
+  :refs from [[entity-refs]]"
+  [ctx page block]
+  (let [ent (or block page)]
+    (cond-> {:tags (:build/tags ent) :refs (entity-refs ctx ent) :page page}
+      block (assoc :block block))))
+
 (defn- tagged-entities
-  "Published journals, pages and journal blocks that have tags as maps with
-  their :tags, :page and, for blocks, :block"
+  "Published journals, pages and journal blocks that have tags as maps from
+  [[tagged-entity]]"
   [ctx export]
   (mapcat (fn [{:keys [page blocks]}]
             (cond
               (:build/journal page)
               (when (contains? (:published-days ctx) (:build/journal page))
-                (cond->> (map #(hash-map :tags (:build/tags %) :page page :block %) (tagged-blocks blocks))
-                  (seq (:build/tags page)) (cons {:tags (:build/tags page) :page page})))
+                (cond->> (map #(tagged-entity ctx page %) (tagged-blocks blocks))
+                  (seq (:build/tags page)) (cons (tagged-entity ctx page nil))))
               (and (seq (:build/tags page)) (published-page? (:alias-uuids ctx) page))
-              [{:tags (:build/tags page) :page page}]))
+              [(tagged-entity ctx page nil)]))
           (:pages-and-blocks export)))
 
 (defn- class-parents
@@ -552,18 +586,23 @@
   (str n (if (= 1 n) " entity" " entities")))
 
 (defn- entity-row
-  "Table row of a tagged entity: its link, type and the date of its journal or
-  page. A block links to its anchor in its journal's post"
-  [ctx {:keys [page block]}]
+  "Table row of a tagged entity: its link, its page refs and the date of its
+  journal or page. A block links to its anchor in its journal's post. The row's
+  data-type has its type and its data-refs has its refs' titles as a JSON array
+  for filtering"
+  [ctx {:keys [page block refs]}]
   (let [node (page-node ctx page)
         day (:build/journal page)
-        date (if day (journal-date day) (get-in ctx [:page-dates (str/lower-case (:block/title page))] ""))]
+        date (if day (journal-date day) (get-in ctx [:page-dates (str/lower-case (:block/title page))] ""))
+        refs (map str refs)
+        ref-titles (keep #(some->> (ref-node ctx %) (ref-title ctx %)) refs)]
     {:date date
-     :html (str "<tr><td>"
+     :html (str "<tr data-type=\"" (cond block "Block" day "Journal" :else "Page")
+                "\" data-refs=\"" (escape-html (json/generate-string ref-titles)) "\"><td>"
                 (if block
                   (link-html {:title (block-text ctx block) :url (str (:url node) "#" (:publish/id block))})
                   (link-html node))
-                "</td><td>" (cond block "Block" day "Journal" :else "Page")
+                "</td><td>" (str/join ", " (map #(ref-html ctx %) refs))
                 "</td><td>" (if block (link-html (assoc node :title date)) date)
                 "</td></tr>")}))
 
@@ -604,7 +643,7 @@
                 "<p class=\"class-count\">" (entities-label (count entities)) "</p>"
                 (when (seq rows)
                   (str "\n<table class=\"sortable class-entities\">\n"
-                       "<thead><tr><th>Name</th><th>Type</th><th data-order=\"desc\">Date</th></tr></thead>\n"
+                       "<thead><tr><th>Name</th><th>References</th><th data-order=\"desc\">Date</th></tr></thead>\n"
                        "<tbody>\n" (str/join "\n" (map :html rows)) "\n</tbody>\n</table>")))
      :blocks 0
      :tasks 0}))
@@ -822,8 +861,9 @@
         indexes))
 
 (def ^:private entity-row-re
-  "Matches a class post's table row, capturing its entity's url and type"
-  #"<tr><td><a[^>]* href=\"([^\"]*)\">.*?</a></td><td>(Page|Journal|Block)</td>")
+  "Matches the start of a class post's table row, capturing its entity's type
+  and url"
+  #"<tr data-type=\"(Page|Journal|Block)\"[^>]*><td><a[^>]* href=\"([^\"]*)\">")
 
 (defn- class-pages-stats
   "Counts `class-pages`, a map of class names to their html, by the index
@@ -834,7 +874,7 @@
         namespaces (frequencies (map (fn [[class-name html]] (class-namespace indexes class-name html))
                                      class-pages))
         ;; An entity tagged with several classes is in each of their tables
-        entity-types (into {} (mapcat #(map (fn [[_ url type]] [url type]) (re-seq entity-row-re (val %))))
+        entity-types (into {} (mapcat #(map (fn [[_ type url]] [url type]) (re-seq entity-row-re (val %))))
                            class-pages)]
     {:class-namespaces (cond-> (mapv #(let [ns (:graph-namespace %)] [(name ns) (get namespaces ns 0)])
                                      indexes)

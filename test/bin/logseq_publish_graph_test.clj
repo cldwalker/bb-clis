@@ -129,7 +129,14 @@
         (is (str/includes? journal-body (str "id=\"" id "\"")))))
     (testing "page rows link to the page post with its type and creation date"
       (is (str/includes? (:body (posts "City.md"))
-                         "<tr><td><a href=\"durham.html\">Durham</a></td><td>Page</td><td>2026-06-01</td></tr>")))
+                         (str "<tr data-type=\"Page\" data-refs=\"[]\"><td><a href=\"durham.html\">Durham</a></td>"
+                              "<td></td><td>2026-06-01</td></tr>"))))
+    (testing "rows list refs from titles and descriptions, by uuid or title, once each"
+      (is (str/includes? body (str "data-refs=\"[&quot;Durham&quot;,&quot;NC&quot;]\">"
+                                   "<td><a href=\"2026-05-10.html#" canopy-uuid "\">Tree canopy grows in Durham</a></td>"
+                                   "<td><a href=\"durham.html\">Durham</a>, <a href=\"north-carolina.html\">NC</a></td>")))
+      (is (str/includes? body (str "data-refs=\"[&quot;Durham&quot;]\"><td><a href=\"2026-05-10.html#b-1-1\">"
+                                   "Nested article on Durham</a></td><td><a href=\"durham.html\">Durham</a></td>"))))
     (testing "the classes table lists classes that tag something by how many they tag"
       (let [classes-body (:body (posts "classes.md"))
             table (subs classes-body (str/index-of classes-body "<table"))]
@@ -209,7 +216,8 @@
         public (fs/create-dirs (fs/path dir "public"))
         posts (graph-posts-by-file)
         tag-link #(str "<a href=\"tags/" % ".html\">" % "</a>")
-        row #(str "<tr><td><a href=\"" %1 "\">x</a></td><td>" %2 "</td><td>2026-06-01</td></tr>")]
+        row #(str "<tr data-type=\"" %2 "\" data-refs=\"[]\"><td><a href=\"" %1 "\">x</a></td><td></td>"
+                  "<td>2026-06-01</td></tr>")]
     (try
       (spit (fs/file public "2026-05-10.html") (tag-link "journal"))
       (spit (fs/file public "2026-05-11.html") (tag-link "journal"))
