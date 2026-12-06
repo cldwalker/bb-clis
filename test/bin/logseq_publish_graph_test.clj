@@ -109,7 +109,25 @@
     (testing "a page's url is a property and its tags link to class posts"
       (let [{:keys [body logseq-tags]} (posts "durham.md")]
         (is (str/includes? body "href=\"https://schema.org/url\""))
-        (is (str/includes? logseq-tags "<a href=\"City.html\">#City</a>"))))))
+        (is (str/includes? logseq-tags "<a href=\"City.html\">#City</a>"))))
+    (testing "a page's linked references table has entities that ref it or its aliases"
+      (let [durham (:body (posts "durham.md"))
+            nc (:body (posts "north-carolina.md"))]
+        (is (str/includes? durham (str "<h2>Linked References</h2>\n<p class=\"linked-refs-count\">2 entities</p>\n"
+                                       "<table class=\"sortable class-entities\">")))
+        (is (str/includes? nc "<p class=\"linked-refs-count\">1 entity</p>"))
+        (is (str/includes? durham (str "href=\"2026-05-10.html#" canopy-uuid "\">Tree canopy grows in Durham</a>")))
+        (is (str/includes? durham "href=\"2026-05-10.html#b-1-1\">Nested article on Durham</a>"))
+        (is (str/includes? nc (str "href=\"2026-05-10.html#" canopy-uuid "\">Tree canopy grows in Durham</a>")))
+        (is (not (str/includes? nc "Nested article")))
+        (is (not (str/includes? (str (:body (posts "article-2.md"))) "Linked References")))))))
+
+(deftest print-refs
+  (testing "lists published pages with linked references by count, most first"
+    (is (= (str "\n|           Name | Count |\n|----------------+-------|\n"
+                "|         Durham |     2 |\n| North Carolina |     1 |\n")
+           (with-redefs [publish/export-graph (fn [_graph _fresh] export)]
+             (with-out-str (#'publish/print-refs {:graph "g"})))))))
 
 (deftest class-posts
   (let [posts (graph-posts-by-file)

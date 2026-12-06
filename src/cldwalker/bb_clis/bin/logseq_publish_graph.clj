@@ -11,7 +11,9 @@
     drawer underneath it. Blocks tagged Task are hidden at every level.
   * A post per page that isn't built-in or an alias. A post is named after a
     slug of its page's title, dated after the page's creation and tagged page.
-    Its body is the page's properties and its tags are beside its title.
+    Its body is the page's properties and a sortable Linked References table of
+    the tagged pages and blocks that ref it or its aliases. Its tags are beside
+    its title.
   * A post per class that tags a published page or block and per class they
     extend, named after the class e.g. Article.md. It has breadcrumbs up to its
     root class and a sortable table of what it tags and their page refs. A
@@ -36,6 +38,7 @@
             [cldwalker.bb-clis.util.logseq :as logseq-util]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.pprint :as pprint]
             [clojure.string :as str])
   (:import (java.text Normalizer Normalizer$Form)
            (java.time Instant LocalDate ZoneId)))
@@ -261,10 +264,11 @@
 
 (defn- ref-target
   "What a page ref's text refers to: its uuid or, for a title, its page's uuid
-  when the page has one and otherwise the title"
+  or else its page's title when it has a page and otherwise the title"
   [ctx ref]
   (or (parse-uuid ref)
-      (some-> (get-in ctx [:pages-by-name (str/lower-case ref)]) :block/uuid)
+      (when-let [page (get-in ctx [:pages-by-name (str/lower-case ref)])]
+        (or (:block/uuid page) (:block/title page)))
       ref))
 
 (defn- entity-refs
@@ -498,36 +502,52 @@
                       (class-parents classes ident))))]
     (reduce #(visit %1 #{} %2) #{} idents)))
 
+(defn- group-by-each
+  "Like group-by but `f` returns several keys and an item is in each of their
+  groups"
+  [f coll]
+  (reduce (fn [m x] (reduce #(update %1 %2 (fnil conj []) x) m (f x))) {} coll))
+
 (defn- read-indexes
   "Class and property indexes by site, which [[ident-link]] links idents to"
   []
   {"schema" (read-resource-edn "schema-org-index.edn")
    "tagaholic" (read-resource-edn "tagaholic-me-index.edn")})
 
+(defn- refs-context
+  "Context for [[tagged-entities]] and [[linked-refs]], which only needs
+  `export`"
+  [export]
+  (let [ctx {;; From all journals so links between journals work when only some are selected
+             :published-days (set (keep #(when (publishable? (:blocks %)) (get-in % [:page :build/journal]))
+                                        (:pages-and-blocks export)))
+             :alias-uuids (alias-uuids export)
+             :pages-by-name (into {} (map (juxt (comp str/lower-case :block/title) identity)
+                                          (remove :build/journal (map :page (:pages-and-blocks export)))))}
+        entities (tagged-entities ctx export)]
+    (assoc ctx
+           :tagged-entities entities
+           ;; Maps ref targets to the tagged entities that ref them
+           :linked-refs (group-by-each :refs entities))))
+
 (defn- graph-context
   "Context for rendering `export`'s posts and links between them"
   [graph export]
   (let [pages (map :page (:pages-and-blocks export))
         titles (journal-titles graph)
-        aliases (alias-uuids export)
-        ctx {:indexes (read-indexes)
-             :classes (:classes export)
-             :journal-titles titles
-             :journal-days (zipmap (vals titles) (keys titles))
-             ;; From all journals so links between journals work when only some are selected
-             :published-days (set (keep #(when (publishable? (:blocks %)) (get-in % [:page :build/journal]))
-                                        (:pages-and-blocks export)))
-             :alias-uuids aliases
-             :pages-by-name (into {} (map (juxt (comp str/lower-case :block/title) identity)
-                                          (remove :build/journal pages)))
-             :page-dates (page-dates graph)}
-        entities (tagged-entities ctx export)
+        ctx (assoc (refs-context export)
+                   :indexes (read-indexes)
+                   :classes (:classes export)
+                   :journal-titles titles
+                   :journal-days (zipmap (vals titles) (keys titles))
+                   :page-dates (page-dates graph))
+        aliases (:alias-uuids ctx)
+        entities (:tagged-entities ctx)
         ;; Ancestors get class posts too so the hierarchy and breadcrumbs link to them
         class-files' (class-files (with-ancestors (:classes export) (distinct (mapcat :tags entities))))
         ;; Class and classes posts take precedence over page posts with the same file name
         reserved (set (map str/lower-case (cons "classes" (vals class-files'))))
         ctx (assoc ctx
-                   :tagged-entities entities
                    :class-files class-files'
                    :page-files (page-files (map :block/title (filter #(published-page? aliases %) pages))
                                            reserved))
@@ -563,25 +583,6 @@
             :body body}
            @stats)))
 
-(defn- page-post
-  "Post of a page's properties with its tags beside its title. Unlike blocks, a
-  page's url is shown as a property"
-  [ctx {:block/keys [title] :as page}]
-  (let [properties (properties-html ctx (:build/properties page))]
-    {:type :page
-     :arg title
-     :date (or (get-in ctx [:page-dates (str/lower-case title)])
-               (cli-util/error "No creation date found for page" title))
-     :file (str (get-in ctx [:page-files (str/lower-case title)]) ".md")
-     :title title
-     :tags ["page"]
-     :logseq-tags (tags-html ctx (:build/tags page))
-     :description (page-description ctx page)
-     :publish? true
-     :body (when properties (str "<div class=\"page-properties\">" properties "</div>"))
-     :blocks 0
-     :tasks 0}))
-
 (defn- entities-label [n]
   (str n (if (= 1 n) " entity" " entities")))
 
@@ -606,6 +607,51 @@
                 "</td><td>" (if block (link-html (assoc node :title date)) date)
                 "</td></tr>")}))
 
+(defn- entities-table-html
+  "Sortable table of tagged `entities`, newest first, or nil when there are
+  none. The site's sortable table script sorts its columns"
+  [ctx entities]
+  ;; sort-by is stable so blocks in the same journal keep their order
+  (when-let [rows (seq (sort-by :date #(compare %2 %1) (map #(entity-row ctx %) entities)))]
+    (str "<table class=\"sortable class-entities\">\n"
+         "<thead><tr><th>Name</th><th>References</th><th data-order=\"desc\">Date</th></tr></thead>\n"
+         "<tbody>\n" (str/join "\n" (map :html rows)) "\n</tbody>\n</table>")))
+
+(defn- linked-refs
+  "Tagged entities that ref `page` or its aliases, except the page itself"
+  [ctx {:block/keys [uuid title] :as page}]
+  (->> (cons (or uuid title) (map second (:block/alias page)))
+       (mapcat (:linked-refs ctx))
+       (remove #(and (= page (:page %)) (nil? (:block %))))
+       distinct))
+
+(defn- page-post
+  "Post of a page's properties with its tags beside its title and a Linked
+  References table of [[linked-refs]] with their count. Unlike blocks, a page's
+  url is shown as a property"
+  [ctx {:block/keys [title] :as page}]
+  (let [properties (properties-html ctx (:build/properties page))
+        linked (linked-refs ctx page)
+        table (entities-table-html ctx linked)]
+    {:type :page
+     :arg title
+     :date (or (get-in ctx [:page-dates (str/lower-case title)])
+               (cli-util/error "No creation date found for page" title))
+     :file (str (get-in ctx [:page-files (str/lower-case title)]) ".md")
+     :title title
+     :tags ["page"]
+     :logseq-tags (tags-html ctx (:build/tags page))
+     :description (page-description ctx page)
+     :publish? true
+     :body (not-empty (str/join "\n" (cond-> []
+                                        properties (conj (str "<div class=\"page-properties\">" properties "</div>"))
+                                        table (conj (str "<h2>Linked References</h2>\n"
+                                                         "<p class=\"linked-refs-count\">"
+                                                         (entities-label (count linked)) "</p>\n"
+                                                         table)))))
+     :blocks 0
+     :tasks 0}))
+
 (defn- breadcrumbs-html
   "Links to the classes that class `ident` extends, from the root class e.g.
   Thing down to its parent, followed by its title. A class with multiple
@@ -619,7 +665,7 @@
 
 (defn- class-post
   "Preview post of a class's breadcrumbs, properties and a table of what it
-  tags, newest first. The site's sortable table script sorts its columns"
+  tags"
   [ctx class-entities ident]
   (let [ent (get-in ctx [:classes ident])
         title (or (:block/title ent) (name ident))
@@ -627,8 +673,7 @@
         properties (properties-html
                     ctx (or (not-empty (:build/properties ent))
                             (some->> (ident-link (:indexes ctx) ident) :url (hash-map :schema.property/url))))
-        ;; sort-by is stable so blocks in the same journal keep their order
-        rows (sort-by :date #(compare %2 %1) (map #(entity-row ctx %) entities))]
+        table (entities-table-html ctx entities)]
     {:type :class
      :arg title
      :date (get-in ctx [:page-dates (str/lower-case title)] (str (LocalDate/now)))
@@ -641,10 +686,7 @@
      :body (str (breadcrumbs-html ctx ident title)
                 (when properties (str "<div class=\"page-properties\">" properties "</div>\n"))
                 "<p class=\"class-count\">" (entities-label (count entities)) "</p>"
-                (when (seq rows)
-                  (str "\n<table class=\"sortable class-entities\">\n"
-                       "<thead><tr><th>Name</th><th>References</th><th data-order=\"desc\">Date</th></tr></thead>\n"
-                       "<tbody>\n" (str/join "\n" (map :html rows)) "\n</tbody>\n</table>")))
+                (when table (str "\n" table)))
      :blocks 0
      :tasks 0}))
 
@@ -720,9 +762,7 @@
         ctx (graph-context graph export)
         {journals true pages false} (group-by (comp boolean :build/journal :page)
                                               (:pages-and-blocks export))
-        class-entities (reduce (fn [m entity] (reduce #(update %1 %2 (fnil conj []) entity) m (:tags entity)))
-                               {}
-                               (:tagged-entities ctx))]
+        class-entities (group-by-each :tags (:tagged-entities ctx))]
     (concat (map #(journal-post ctx %) (sort-by (comp :build/journal :page) journals))
             (->> (map :page pages)
                  (filter #(published-page? (:alias-uuids ctx) %))
@@ -921,6 +961,21 @@
 (defn- stats [{:keys [dir]}]
   (println (stats-message (site-stats (site-dir dir)))))
 
+(defn- print-refs
+  "Prints a table of published pages with linked references and how many they
+  have, most first. Reads the graph like [[export-graph]] without fresh"
+  [{:keys [graph]}]
+  (let [export (export-graph graph false)
+        ctx (refs-context export)
+        rows (->> (map :page (:pages-and-blocks export))
+                  (filter #(published-page? (:alias-uuids ctx) %))
+                  (keep #(let [n (count (linked-refs ctx %))]
+                           (when (pos? n) {"Name" (:block/title %) "Count" n})))
+                  (sort-by (juxt #(- (get % "Count")) #(str/lower-case (get % "Name")))))]
+    (if (seq rows)
+      (pprint/print-table ["Name" "Count"] rows)
+      (println "No page posts have linked references"))))
+
 (def ^:private common-spec
   {:graph {:alias :g
            :coerce :string
@@ -965,7 +1020,12 @@
     :spec (select-keys common-spec [:dir])
     :doc "Count the site's rendered html pages in public/ by journal, page,
   class and other, its class pages by the index their class is from and the
-  pages and blocks they tag"}])
+  pages and blocks they tag"}
+   {:cmds ["refs"]
+    :fn (fn [{:keys [opts]}] (print-refs opts))
+    :spec (select-keys common-spec [:graph])
+    :doc "List page posts that have linked references with how many they have,
+  most first. Reads ~/logseq/graphs/GRAPH/graph.edn"}])
 
 (defn -main [& args]
   (cli/dispatch table args {:prog "logseq-publish-graph" :help true}))
