@@ -8,7 +8,8 @@
     post is named and dated after its journal's day, titled after its journal
     and tagged journal. Its body is the journal's blocks as a nested html list
     where each block shows its tags beside its title and its properties in a
-    drawer underneath it. Blocks tagged Task are hidden at every level.
+    drawer underneath it. A block's bullet links to its permalink, which the
+    site's css shows by itself. Blocks tagged Task are hidden at every level.
   * A post per page that isn't built-in or an alias. A post is named after a
     slug of its page's title, dated after the page's creation and tagged page.
     Its body is the page's properties and a sortable Linked References table of
@@ -385,8 +386,9 @@
     (render-text ctx (str title))))
 
 (defn- block-html
-  "Renders a block with its tags, properties and children, or nil when it's
-  empty or a task. Counts rendered blocks and hidden tasks in :stats"
+  "Renders a block with its bullet, tags, properties and children, or nil when
+  it's empty or a task. A block with an id has a bullet that links to its
+  permalink. Counts rendered blocks and hidden tasks in :stats"
   [ctx {:publish/keys [id] :as block}]
   (cond
     (task? block) (do (swap! (:stats ctx) update :tasks inc) nil)
@@ -394,6 +396,9 @@
     :else
     (do (swap! (:stats ctx) update :blocks inc)
         (str "<li" (when id (str " id=\"" id "\"")) ">"
+             (if id
+               (str "<a class=\"block-bullet\" href=\"#" id "\" aria-label=\"Permalink\"></a>")
+               "<span class=\"block-bullet\"></span>")
              (title-html ctx block)
              (tags-html ctx (:build/tags block))
              (properties-html ctx (cond-> (:build/properties block)
@@ -403,7 +408,7 @@
 
 (defn- blocks-html [ctx blocks]
   (when-let [items (seq (keep #(block-html ctx %) blocks))]
-    (str "<ul>\n" (str/join "\n" items) "\n</ul>")))
+    (str "<ul class=\"blocks\">\n" (str/join "\n" items) "\n</ul>")))
 
 ;; Posts
 ;; =====
