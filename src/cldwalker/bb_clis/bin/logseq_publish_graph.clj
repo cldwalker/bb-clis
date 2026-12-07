@@ -132,6 +132,14 @@
   (when-let [file (get-in ctx [:class-files ident])]
     {:title (name ident) :url (str file ".html")}))
 
+(defn- class-html
+  "Renders class `ident` as `label` linked to its class post, or else like
+  [[ident-html]]"
+  [ctx ident label]
+  (if-let [link (class-link ctx ident)]
+    (link-html (assoc link :title label))
+    (ident-html ctx ident label)))
+
 ;; Nodes
 ;; =====
 
@@ -358,12 +366,7 @@
 (defn- tags-html [ctx tags]
   (when (seq tags)
     (str "<span class=\"block-tags\">"
-         (str/join " " (map (fn [tag]
-                              (let [label (str "#" (name tag))]
-                                (if-let [link (class-link ctx tag)]
-                                  (link-html (assoc link :title label))
-                                  (ident-html ctx tag label))))
-                            (sort-by name tags)))
+         (str/join " " (map #(class-html ctx % (str "#" (name %))) (sort-by name tags)))
          "</span>")))
 
 (defn- block-url
@@ -592,15 +595,16 @@
   (str n (if (= 1 n) " entity" " entities")))
 
 (defn- entity-row
-  "Table row of a tagged entity: its link, its page refs and the date of its
-  journal or page. A block links to its anchor in its journal's post. The row's
-  data-type has its type and its data-refs has its refs' titles as a JSON array
-  for filtering"
-  [ctx {:keys [page block refs]}]
+  "Table row of a tagged entity: its link, its classes when `class-column?`,
+  its page refs except `exclude-refs` and the date of its journal or page. A
+  block links to its anchor in its journal's post. The row's data-type has its
+  type and its data-refs has its shown refs' titles as a JSON array for
+  filtering"
+  [ctx {:keys [class-column? exclude-refs]} {:keys [page block refs tags]}]
   (let [node (page-node ctx page)
         day (:build/journal page)
         date (if day (journal-date day) (get-in ctx [:page-dates (str/lower-case (:block/title page))] ""))
-        refs (map str refs)
+        refs (map str (remove (set exclude-refs) refs))
         ref-titles (keep #(some->> (ref-node ctx %) (ref-title ctx %)) refs)]
     {:date date
      :html (str "<tr data-type=\"" (cond block "Block" day "Journal" :else "Page")
@@ -608,24 +612,39 @@
                 (if block
                   (link-html {:title (block-text ctx block) :url (str (:url node) "#" (:publish/id block))})
                   (link-html node))
+                (when class-column?
+                  (str "</td><td>" (str/join ", " (map #(class-html ctx % (name %)) (sort-by name tags)))))
                 "</td><td>" (str/join ", " (map #(ref-html ctx %) refs))
                 "</td><td>" (if block (link-html (assoc node :title date)) date)
                 "</td></tr>")}))
 
 (defn- entities-table-html
   "Sortable table of tagged `entities`, newest first, or nil when there are
-  none. The site's sortable table script sorts its columns"
-  [ctx entities]
+  none. `class-column?` adds a Class column of their classes and
+  `exclude-refs`, which are [[ref-target]]s, are left out of their References
+  with a header tooltip saying so. The site's sortable table script sorts its
+  columns"
+  [ctx entities & {:keys [class-column? exclude-refs] :as opts}]
   ;; sort-by is stable so blocks in the same journal keep their order
-  (when-let [rows (seq (sort-by :date #(compare %2 %1) (map #(entity-row ctx %) entities)))]
+  (when-let [rows (seq (sort-by :date #(compare %2 %1) (map #(entity-row ctx opts %) entities)))]
     (str "<table class=\"sortable class-entities\">\n"
-         "<thead><tr><th>Name</th><th>References</th><th data-order=\"desc\">Date</th></tr></thead>\n"
+         "<thead><tr><th>Name</th>" (when class-column? "<th>Class</th>")
+         (if (seq exclude-refs)
+           (str "<th title=\"This column shows all references except for the current page to minimize "
+                "redundant info.\">References</th>")
+           "<th>References</th>")
+         "<th data-order=\"desc\">Date</th></tr></thead>\n"
          "<tbody>\n" (str/join "\n" (map :html rows)) "\n</tbody>\n</table>")))
+
+(defn- page-targets
+  "[[ref-target]]s that ref `page`: its uuid or else its title, and its aliases"
+  [{:block/keys [uuid title] :as page}]
+  (cons (or uuid title) (map second (:block/alias page))))
 
 (defn- linked-refs
   "Tagged entities that ref `page` or its aliases, except the page itself"
-  [ctx {:block/keys [uuid title] :as page}]
-  (->> (cons (or uuid title) (map second (:block/alias page)))
+  [ctx page]
+  (->> (page-targets page)
        (mapcat (:linked-refs ctx))
        (remove #(and (= page (:page %)) (nil? (:block %))))
        distinct))
@@ -637,7 +656,7 @@
   [ctx {:block/keys [title] :as page}]
   (let [properties (properties-html ctx (:build/properties page))
         linked (linked-refs ctx page)
-        table (entities-table-html ctx linked)]
+        table (entities-table-html ctx linked :class-column? true :exclude-refs (page-targets page))]
     {:type :page
      :arg title
      :date (or (get-in ctx [:page-dates (str/lower-case title)])

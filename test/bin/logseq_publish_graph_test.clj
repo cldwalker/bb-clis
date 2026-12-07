@@ -117,7 +117,17 @@
                                        "<table class=\"sortable class-entities\">")))
         (is (str/includes? nc "<p class=\"linked-refs-count\">1 entity</p>"))
         (is (str/includes? durham (str "href=\"2026-05-10.html#" canopy-uuid "\">Tree canopy grows in Durham</a>")))
-        (is (str/includes? durham "href=\"2026-05-10.html#b-1-1\">Nested article on Durham</a>"))
+        (is (str/includes? durham (str "href=\"2026-05-10.html#b-1-1\">Nested article on Durham</a></td>"
+                                       "<td><a href=\"Article.html\">Article</a></td>")))
+        (is (str/includes? durham "<th>Name</th><th>Class</th><th title=\"This column shows all references except"))
+        (is (str/includes? (:body (posts "Article.md")) "<th>Name</th><th>References</th>"))))
+    (testing "a page's linked references leave the page and its aliases out of References"
+      (let [durham (:body (posts "durham.md"))
+            nc (:body (posts "north-carolina.md"))]
+        (is (str/includes? durham "Article</a></td><td><a href=\"north-carolina.html\">NC</a></td>"))
+        (is (str/includes? durham "Nested article on Durham</a></td><td><a href=\"Article.html\">Article</a></td><td></td>"))
+        (is (str/includes? nc "Article</a></td><td><a href=\"durham.html\">Durham</a></td>"))
+        (is (not (str/includes? nc ">NC</a>")))
         (is (str/includes? nc (str "href=\"2026-05-10.html#" canopy-uuid "\">Tree canopy grows in Durham</a>")))
         (is (not (str/includes? nc "Nested article")))
         (is (not (str/includes? (str (:body (posts "article-2.md"))) "Linked References")))))))
