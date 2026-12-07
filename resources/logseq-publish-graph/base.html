@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <title>{{title}}</title>
+    <meta charset="utf-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link type="application/atom+xml" rel="alternate" href="{{relative-path | safe}}atom.xml" title="{{title}}">
+    <link rel="stylesheet" href="{{relative-path | safe}}style.css">
+    {{watch | safe }}
+
+{% if favicon-tags %}{{favicon-tags | safe}}{% endif %}
+
+    <!-- Social sharing (Facebook, Twitter, LinkedIn, etc.) -->
+    <meta name="title" content="{{title}}">
+    <meta property="og:title" content="{{title}}">
+    <meta property="og:type" content="website">
+{% if sharing.description %}
+    <meta name="description" content="{{sharing.description}}">
+    <meta property="og:description" content="{{sharing.description}}">
+{% endif %}
+{% if sharing.url %}
+    <meta property="og:url" content="{{sharing.url}}">
+{% endif %}
+{% if sharing.image %}
+    <meta name="twitter:card" content="summary_large_image">
+    <meta property="og:image" content="{{sharing.image}}">
+    <meta property="og:image:alt" content="{{sharing.image-alt}}">
+{% else %}
+    <meta name="twitter:card" content="summary">
+{% endif %}
+  </head>
+  <body>
+
+    <div class="site-header">
+      <div class="wrapper">
+        <div class="site-nav">
+          <a class="page-link" href="{{relative-path | safe}}archive{{page-suffix}}">Archive</a>
+          <a class="page-link" href="{{relative-path | safe}}classes{{page-suffix}}">Classes</a>
+          {% if discuss-link %}<a class="page-link" href="{{discuss-link}}">Discuss</a>{% endif %}
+	  <a class="page-link" href="{{relative-path | safe}}atom.xml">
+            Feed
+          </a>
+	  {% if bluesky-handle %}
+	  <a class="page-link" href="https://bsky.app/profile/{{bluesky-handle}}.bsky.social">
+            Bluesky
+          </a>
+	  {% endif %}
+	  {% if about-link %}
+	  <a class="page-link" href="{{about-link}}">About</a>
+	  {% endif %}
+        </div>
+        <div>
+          <h1 class="site-title">
+            <a class="page-link" href="{{relative-path | safe}}index.html">{{blog-title}}</a>
+          </h1>
+	  <p>{{blog-description}}</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="wrapper">
+      {{body | safe }}
+    </div>
+    <script>
+      // Sorts a table.sortable by the column whose header is clicked, toggling its order
+      document.querySelectorAll("table.sortable th").forEach((th, i) => {
+        th.addEventListener("click", () => {
+          const asc = th.dataset.order !== "asc";
+          th.parentElement.querySelectorAll("th").forEach(h => delete h.dataset.order);
+          th.dataset.order = asc ? "asc" : "desc";
+          const tbody = th.closest("table").tBodies[0];
+          const text = row => row.cells[i].textContent.trim();
+          [...tbody.rows]
+            .sort((a, b) => (asc ? 1 : -1) * text(a).localeCompare(text(b), undefined, {numeric: true}))
+            .forEach(row => tbody.appendChild(row));
+        });
+      });
+    </script>
+  </body>
+</html>

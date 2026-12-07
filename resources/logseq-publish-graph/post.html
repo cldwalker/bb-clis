@@ -1,0 +1,23 @@
+<h1>
+  {% comment %}Links to the post so a block permalink, which only shows its block, can get back to the whole post{% endcomment %}
+  <a href="{{file|replace:".md":".html"}}">{{title}}</a>
+  {{logseq-tags|safe}}
+</h1>
+{{body | safe}}
+{% if discuss-link %}
+<p>Discuss this post <a href="{{discuss}}">here</a>.</p>
+{% endif %}
+{% comment %}Preview posts are logseq-publish-graph's class pages, which aren't dated publications{% endcomment %}
+{% if not preview %}<p><i>Published: {{date}}</i></p>{% endif %}
+{% if tags|not-empty %}
+<p>
+  <i>
+  Tagged:
+  {% for tag in tags %}
+  <span class="tag">
+    <a href="tags/{{tag|escape-tag}}{{page-suffix}}">{{tag}}</a>
+  </span>
+  {% endfor %}
+  </i>
+</p>
+{% endif %}

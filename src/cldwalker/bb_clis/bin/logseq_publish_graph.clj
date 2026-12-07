@@ -30,7 +30,8 @@
   logseq-graph-backup writes, and otherwise from `logseq graph export`. Journal
   titles and page creation dates come from `logseq query`. Posts are written by
   `bb quickblog new` with the resources/logseq-publish-graph/post.md Selmer
-  template."
+  template and the site is rendered with that directory's quickblog templates,
+  which hold the site's html and css customizations."
   (:require [babashka.cli :as cli]
             [babashka.fs :as fs]
             [babashka.process :refer [shell]]
@@ -44,7 +45,16 @@
   (:import (java.text Normalizer Normalizer$Form)
            (java.time Instant LocalDate ZoneId)))
 
-(def ^:private post-template "logseq-publish-graph/post.md")
+(def ^:private templates-dir
+  "Resource directory of the post template and the site's quickblog templates"
+  "logseq-publish-graph")
+
+(def ^:private post-template (str templates-dir "/post.md"))
+
+(defn- resource-path
+  "Filesystem path of `resource`, for bb quickblog options that take one"
+  [resource]
+  (str (io/file (io/resource resource))))
 
 (defn- read-resource-edn [resource]
   (or (some-> (io/resource resource) slurp edn/read-string)
@@ -841,7 +851,7 @@
   and reports created journals, pages, classes and blocks and tasks hidden from
   them and from `unpublished` journals"
   [posts unpublished dir {:keys [pretend verbose]}]
-  (let [template-file (str (io/file (io/resource post-template)))
+  (let [template-file (resource-path post-template)
         counts (frequencies (map :type posts))]
     (doseq [post posts]
       (if pretend
@@ -900,11 +910,12 @@
       (println "Skipped" (count existing) "posts that already exist"))))
 
 (defn- run-site-quickblog
-  "Runs `bb quickblog` `cmd` on the site in `dir`, or only reports it when `pretend`"
-  [dir {:keys [pretend verbose]} cmd]
+  "Runs `bb quickblog` with `args` on the site in `dir`, or only reports it
+  when `pretend`"
+  [dir {:keys [pretend verbose]} & args]
   (if pretend
-    (println "Would run" (pr-str (str "bb quickblog " cmd)) "in" (str dir))
-    (run-quickblog dir verbose [cmd])))
+    (println "Would run" (pr-str (str/join " " (into ["bb" "quickblog"] args))) "in" (str dir))
+    (run-quickblog dir verbose args)))
 
 (def ^:private html-page-markers
   "Text that only a rendered html page of the given type has. Journal and page
@@ -978,7 +989,7 @@
       (do (run! fs/delete existing-files)
           (fs/delete-tree watch-cache-dir)))
     (write-posts publish unpublished dir opts)
-    (run-site-quickblog dir opts "render")
+    (run-site-quickblog dir opts "render" "--templates-dir" (resource-path templates-dir))
     (when-not pretend
       (println (str "Generated " (stats-message (site-stats dir)))))))
 
@@ -1037,8 +1048,8 @@
     :doc "Recreate posts for all or the given journals, pages and classes and
   render the site from scratch: runs `bb quickblog clean`, deletes their posts,
   posts of journals, pages and classes no longer in the graph and watch's cache,
-  creates them and runs `bb quickblog render`. Other posts are left alone. Stop
-  `bb quickblog watch` first."}
+  creates them and runs `bb quickblog render` with this CLI's templates. Other
+  posts are left alone. Stop `bb quickblog watch` first."}
    {:cmds ["stats"]
     :fn (fn [{:keys [opts]}] (stats opts))
     :spec (select-keys common-spec [:dir])
