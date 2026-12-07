@@ -167,9 +167,15 @@
                                    "Nested article on Durham</a></td><td><a href=\"durham.html\">Durham</a></td>"))))
     (testing "the classes table lists classes that tag something by how many they tag"
       (let [classes-body (:body (posts "classes.md"))
-            table (subs classes-body (str/index-of classes-body "<table"))]
+            table (subs classes-body (str/index-of classes-body "<table") (str/index-of classes-body "</table>"))]
         (is (re-find #"(?s)Article\.html\">Article</a></td><td>2</td>.*City\.html\">City</a></td><td>1</td>" table))
-        (is (not (str/includes? table "AdministrativeArea")))))))
+        (is (not (str/includes? table "AdministrativeArea")))))
+    (testing "the classes post counts classes by index, then entities by type, above the hierarchy"
+      (let [classes-body (:body (posts "classes.md"))]
+        (is (str/starts-with? classes-body
+                              "<p>There are 6 classes with 6 schema.org and 0 tagaholic.me classes.</p>\n"))
+        (is (re-find #"(?s)<summary><h2>Entities</h2></summary>\n<p>There are 3 entities with 1 page entity and 2 block entities\.</p>\n<table.*</details>\n<h2>Hierarchy</h2>"
+                     classes-body))))))
 
 (deftest class-hierarchy
   (let [posts (graph-posts-by-file)

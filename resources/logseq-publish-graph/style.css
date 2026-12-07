@@ -231,3 +231,17 @@ ul.class-hierarchy summary {
 ul.class-hierarchy li > a {
   margin-left: 1.1em;
 }
+
+details.section {
+  margin-bottom: 0.75em;
+}
+
+/* A collapsible section's heading is its <summary>. It's inline so the
+   disclosure marker is beside it */
+details.section > summary {
+  cursor: pointer;
+}
+
+details.section > summary > h2 {
+  display: inline;
+}

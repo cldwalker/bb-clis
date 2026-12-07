@@ -18,7 +18,9 @@
   * A post per class that tags a published page or block and per class they
     extend, named after the class e.g. Article.md. It has breadcrumbs up to its
     root class and a sortable table of what it tags and their page refs. A
-    classes.md post has the class hierarchy and a sortable table of classes.
+    classes.md post counts classes by their index, has a collapsible Entities
+    section with entity counts and a sortable table of classes, and the class
+    hierarchy.
     These are preview posts so they're left out of the index, archive, tags and
     feeds. They're always recreated and ones for classes no longer in the
     graph's posts are deleted.
@@ -128,6 +130,12 @@
        :url (or (get-in indexes [site (if (= "class" kind) :classes :properties)
                                  (keyword (name ident)) :build/properties :url])
                 (cli-util/error "No" (str site) "index.edn url found for" ident))})))
+
+(defn- class-site
+  "Site whose index class `ident` is from, \"schema\" or \"tagaholic\", or nil
+  for other classes"
+  [ident]
+  (some->> (namespace ident) (re-matches #"(schema|tagaholic)\..*class") second))
 
 (defn- ident-html
   "Renders `ident` as `label`, linked when it has an [[ident-link]]"
@@ -601,8 +609,13 @@
             :body body}
            @stats)))
 
-(defn- entities-label [n]
-  (str n (if (= 1 n) " entity" " entities")))
+(defn- count-label [n singular plural]
+  (str n " " (if (= 1 n) singular plural)))
+
+(defn- there-are
+  "Starts a sentence that counts `n` things e.g. There are 2 classes"
+  [n singular plural]
+  (str "There " (if (= 1 n) "is " "are ") (count-label n singular plural)))
 
 (defn- entity-row
   "Table row of a tagged entity: its link, its classes when `class-column?`,
@@ -681,7 +694,7 @@
                                         properties (conj (str "<div class=\"page-properties\">" properties "</div>"))
                                         table (conj (str "<h2>Linked References</h2>\n"
                                                          "<p class=\"linked-refs-count\">"
-                                                         (entities-label (count linked)) "</p>\n"
+                                                         (count-label (count linked) "entity" "entities") "</p>\n"
                                                          table)))))
      :blocks 0
      :tasks 0}))
@@ -719,7 +732,7 @@
      :publish? true
      :body (str (breadcrumbs-html ctx ident title)
                 (when properties (str "<div class=\"page-properties\">" properties "</div>\n"))
-                "<p class=\"class-count\">" (entities-label (count entities)) "</p>"
+                "<p class=\"class-count\">" (count-label (count entities) "entity" "entities") "</p>"
                 (when table (str "\n" table)))
      :blocks 0
      :tasks 0}))
@@ -747,9 +760,29 @@
          (str/join (map item (sort-idents (filter (comp empty? parents) idents))))
          "</ul>")))
 
+(defn- classes-summary
+  "Sentence counting class `idents` by the index they're from"
+  [idents]
+  (let [sites (frequencies (map class-site idents))
+        site-counts (cond-> [(str (get sites "schema" 0) " schema.org")
+                             (str (get sites "tagaholic" 0) " tagaholic.me")]
+                      (sites nil) (conj (str (sites nil) " other")))]
+    (str (there-are (count idents) "class" "classes") " with "
+         (str/join ", " (butlast site-counts)) " and " (last site-counts) " classes.")))
+
+(defn- entities-summary
+  "Sentence counting tagged `entities` by whether they're pages or blocks.
+  Journals are pages"
+  [entities]
+  (let [blocks (count (filter :block entities))]
+    (str (there-are (count entities) "entity" "entities") " with "
+         (count-label (- (count entities) blocks) "page entity" "page entities") " and "
+         (count-label blocks "block entity" "block entities") ".")))
+
 (defn- classes-post
-  "Preview post of the class hierarchy and a sortable table of classes with
-  how many entities they tag"
+  "Preview post of class counts, a collapsible Entities section of entity
+  counts and a sortable table of classes with how many entities they tag, and
+  the class hierarchy"
   [ctx class-entities]
   (let [idents (keys (:class-files ctx))
         ;; Ancestors that tag nothing are only in the hierarchy
@@ -762,14 +795,16 @@
      :tags []
      :preview true
      :publish? true
-     :body (str "<h2>Hierarchy</h2>\n" (class-hierarchy-html ctx idents) "\n"
-                "<h2>Classes</h2>\n"
+     :body (str "<p>" (classes-summary idents) "</p>\n"
+                "<details class=\"section\" open><summary><h2>Entities</h2></summary>\n"
+                "<p>" (entities-summary (distinct (mapcat val class-entities))) "</p>\n"
                 "<table class=\"sortable classes\">\n"
                 "<thead><tr><th>Class</th><th data-order=\"desc\">Entities</th></tr></thead>\n<tbody>\n"
                 (str/join "\n" (for [ident (sort-by (juxt #(- (count (class-entities %))) name) tagging)]
                                  (str "<tr><td>" (link-html (class-link ctx ident)) "</td><td>"
                                       (count (class-entities ident)) "</td></tr>")))
-                "\n</tbody>\n</table>")
+                "\n</tbody>\n</table>\n</details>\n"
+                "<h2>Hierarchy</h2>\n" (class-hierarchy-html ctx idents))
      :blocks 0
      :tasks 0}))
 
