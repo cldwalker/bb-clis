@@ -1,4 +1,4 @@
-(ns bin.logseq-my-schema-test
+(ns cldwalker.bb-clis.bin.logseq-my-schema-test
   (:require [babashka.fs :as fs]
             [bin.logseq-migrate-fake :as fake]
             [cldwalker.bb-clis.bin.logseq-my-schema :as my-schema]

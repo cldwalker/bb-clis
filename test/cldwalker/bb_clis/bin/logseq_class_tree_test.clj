@@ -1,4 +1,4 @@
-(ns bin.logseq-class-tree-test
+(ns cldwalker.bb-clis.bin.logseq-class-tree-test
   (:require [clojure.test :refer [deftest is testing]]
             [cldwalker.bb-clis.bin.logseq-class-tree :as class-tree]))
 

@@ -1,4 +1,4 @@
-(ns bin.logseq-publish-graph-test
+(ns cldwalker.bb-clis.bin.logseq-publish-graph-test
   (:require [babashka.fs :as fs]
             [cldwalker.bb-clis.bin.logseq-publish-graph :as publish]
             [cldwalker.bb-clis.cli :as cli-util]

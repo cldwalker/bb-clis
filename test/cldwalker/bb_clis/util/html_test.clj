@@ -1,4 +1,4 @@
-(ns util.html-test
+(ns cldwalker.bb-clis.util.html-test
   (:require [clojure.test :refer [deftest is testing]]
             [cldwalker.bb-clis.util.html :as html]))
 

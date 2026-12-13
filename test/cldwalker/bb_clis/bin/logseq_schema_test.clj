@@ -1,4 +1,4 @@
-(ns bin.logseq-schema-test
+(ns cldwalker.bb-clis.bin.logseq-schema-test
   (:require [bin.logseq-migrate-fake :as fake]
             [cldwalker.bb-clis.bin.logseq-schema :as schema]
             [clojure.edn :as edn]
