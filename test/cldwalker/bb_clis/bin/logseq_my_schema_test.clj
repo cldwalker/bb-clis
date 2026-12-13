@@ -1,8 +1,8 @@
 (ns cldwalker.bb-clis.bin.logseq-my-schema-test
   (:require [babashka.fs :as fs]
-            [bin.logseq-migrate-fake :as fake]
             [cldwalker.bb-clis.bin.logseq-my-schema :as my-schema]
             [cldwalker.bb-clis.cli :as cli-util]
+            [cldwalker.bb-clis.test.logseq-migrate-fake :as fake]
             [cldwalker.bb-clis.util.html :as html]
             [cldwalker.bb-clis.util.logseq :as logseq-util]
             [clojure.edn :as edn]
@@ -362,7 +362,7 @@
   holds `graph->pages`, a map of graph name to `{page-name content}`. A page
   name with a '/', e.g. journals/2026_01_02, is a file path in its graph. Runs
   against [[index]] and a fake Logseq graph with `existing` idents and
-  `page-uuids`, returning [[bin.logseq-migrate-fake/run]]'s result"
+  `page-uuids`, returning [[cldwalker.bb-clis.test.logseq-migrate-fake/run]]'s result"
   [graph->pages existing & args]
   (let [[page-uuids args] (if (map? (first args)) [(first args) (rest args)] [{} args])]
     (fs/with-temp-dir [dir {}]

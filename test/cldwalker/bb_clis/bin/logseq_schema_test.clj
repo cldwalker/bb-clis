@@ -1,6 +1,6 @@
 (ns cldwalker.bb-clis.bin.logseq-schema-test
-  (:require [bin.logseq-migrate-fake :as fake]
-            [cldwalker.bb-clis.bin.logseq-schema :as schema]
+  (:require [cldwalker.bb-clis.bin.logseq-schema :as schema]
+            [cldwalker.bb-clis.test.logseq-migrate-fake :as fake]
             [clojure.edn :as edn]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))

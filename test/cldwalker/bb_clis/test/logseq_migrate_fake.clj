@@ -1,4 +1,4 @@
-(ns bin.logseq-migrate-fake
+(ns cldwalker.bb-clis.test.logseq-migrate-fake
   "Fake Logseq graph for exercising a migrate command end to end without the
   logseq CLI. Records each import and shell command instead of running them"
   (:require [babashka.process :as process]
