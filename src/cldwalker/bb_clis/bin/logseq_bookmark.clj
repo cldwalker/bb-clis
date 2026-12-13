@@ -1,29 +1,9 @@
 (ns cldwalker.bb-clis.bin.logseq-bookmark
   "Bookmark a URL by upserting a block with url/description properties and a tag."
   (:require [babashka.cli :as cli]
-            [babashka.http-client :as http]
             [babashka.process :refer [shell]]
-            [cldwalker.bb-clis.util.logseq :as logseq-util])
-  (:import [org.jsoup Jsoup]))
-
-(defn- parse-title
-  "Returns the `<title>` text of an HTML string with entities decoded and
-  whitespace normalized, or nil if there is no title"
-  [html]
-  (not-empty (.title (Jsoup/parse html))))
-
-(defn- fetch-title [url]
-  (try
-    (let [title (parse-title (or (:body (http/get url {:timeout 5000})) ""))]
-      (println "Fetched title:" (pr-str title))
-      (or title
-          (do (println "Unable to find url's title") nil)))
-    (catch java.net.http.HttpTimeoutException _
-      (println "Timed out while fetching url for title")
-      nil)
-    (catch Exception _
-      (println "Unable to find url's title")
-      nil)))
+            [cldwalker.bb-clis.util.html :refer [fetch-title]]
+            [cldwalker.bb-clis.util.logseq :as logseq-util]))
 
 (defn- command [{:keys [opts]}]
   (let [{:keys [url graph description deadline referrerURL tag content pretend]} opts

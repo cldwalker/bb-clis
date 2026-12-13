@@ -89,6 +89,17 @@
                              :where [?e :db/ident ?ident] [?e :block/uuid ?uuid]]
                            [(vec idents)]))))
 
+(defn page-name-uuids
+  "Maps each of the given lower-cased page NAMES that exist in GRAPH, as a
+  page's :block/name, to its :block/uuid"
+  [graph names]
+  (if (empty? names)
+    {}
+    (into {} (logseq-query graph
+                           '[:find ?name ?uuid :in $ [?name ...]
+                             :where [?e :block/name ?name] [?e :block/uuid ?uuid]]
+                           [(vec names)]))))
+
 (defn import-edn
   "Imports EDN-MAP (graph-ontology export format) into GRAPH via `logseq graph
   import`."

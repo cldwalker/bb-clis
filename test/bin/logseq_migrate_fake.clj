@@ -47,8 +47,9 @@
 
 (defn run
   "Calls `f` against a fake graph built from `state` (see [[fake-query]]),
-  plus `:existing` idents and `:uuids` for replacement idents. Returns its
-  `:out`, `:error` message, `:imports` EDN and `:shells` command args"
+  plus `:existing` idents, `:uuids` for replacement idents and `:page-uuids`
+  for lower-cased page names. Returns its `:out`, `:error` message, `:imports`
+  EDN and `:shells` command args"
   [state f]
   (let [imports (atom [])
         shells (atom [])
@@ -58,6 +59,7 @@
                           logseq-util/existing-user-class-titles (fn [_ _] #{})
                           logseq-util/existing-property-titles (fn [_ _] #{})
                           logseq-util/idents->uuids (fn [_ ks] (select-keys (:uuids state) ks))
+                          logseq-util/page-name-uuids (fn [_ names] (select-keys (:page-uuids state) names))
                           logseq-util/import-edn (fn [_ edn] (swap! imports conj edn))
                           process/shell (fn [_opts & args] (swap! shells conj (vec args)) {:exit 0 :out "" :err ""})
                           cli-util/error (fn [& msgs] (throw (ex-info (str/join " " msgs) {})))]

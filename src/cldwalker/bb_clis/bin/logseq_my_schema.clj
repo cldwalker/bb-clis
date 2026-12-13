@@ -15,8 +15,8 @@
   properties, e.g. url, sameAs and meta, to the tagaholic.me classes and
   properties already in a graph, and `schema-update` applies
   my-schema-org-index.edn's aliases and meta notes to the schema.org ones.
-  `import` imports pages from markdown graphs with their tags and properties,
-  adding any tags and properties the graph doesn't have yet. `migrate`
+  `import` imports pages and journals from markdown graphs with their tags and
+  properties, adding any tags and properties the graph doesn't have yet. `migrate`
   replaces user classes and properties named in tagaholic-me-index.edn with
   their tagaholic.me equivalents, like [[cldwalker.bb-clis.bin.logseq-schema]]
   `migrate` does for schema.org."
@@ -24,6 +24,7 @@
             [babashka.fs :as fs]
             [cldwalker.bb-clis.bin.logseq-schema :as logseq-schema]
             [cldwalker.bb-clis.cli :as cli-util]
+            [cldwalker.bb-clis.util.html :as html]
             [cldwalker.bb-clis.util.logseq :as logseq-util]
             [cldwalker.bb-clis.util.logseq-migrate :as logseq-migrate]
             [clojure.edn :as edn]
@@ -76,11 +77,15 @@
     inner
     s))
 
+(def ^:private page-ref-re #"\[\[([^\[\]]+)\]\]")
+
 (defn- page-refs
   "Returns the page names in a property value: each of its [[wikilinks]], or
   the whole value when it has none"
   [s]
-  (or (seq (map second (re-seq #"\[\[([^\[\]]+)\]\]" s))) [s]))
+  (or (seq (map second (re-seq page-ref-re s))) [s]))
+
+(def ^:private property-line-re #"([A-Za-z0-9_-]+)::\s*(.*)")
 
 (defn- parse-properties
   "Parses a page's markdown lines into a {key value} map of its `KEY:: VALUE`
@@ -88,7 +93,7 @@
   [lines]
   (into {}
         (keep (fn [line]
-                (when-let [[_ k v] (re-matches #"([A-Za-z0-9_-]+)::\s*(.*)" line)]
+                (when-let [[_ k v] (re-matches property-line-re line)]
                   [k (strip-brackets (str/trim v))])))
         lines))
 
@@ -178,6 +183,38 @@
         props (parse-properties lines)]
     {:name (page-name path) :type (get props "type") :props props
      :blocks (count (filter block-line? lines))}))
+
+(defn- file-journal-day
+  "Returns the journal day int of a journals/yyyy_MM_dd.md `path`, or nil"
+  [path]
+  (when (= "journals" (str (fs/file-name (fs/parent path))))
+    (when-let [[_ y m d] (re-matches #"(\d{4})_(\d{2})_(\d{2})" (page-name path))]
+      (parse-long (str y m d)))))
+
+(defn- split-blocks
+  "Splits markdown `lines` into the line groups of their pre-block and each
+  block, at any depth, stripping each line's indentation and bullet"
+  [lines]
+  (->> lines
+       (reduce (fn [groups line]
+                 (if (re-find #"^\s*-(?:\s|$)" line)
+                   (conj groups [line])
+                   (update groups (dec (count groups)) conj line)))
+               [[]])
+       (map (fn [group] (map #(str/replace % #"^\s*(?:-(?:\s+|$))?" "") group)))))
+
+(defn- read-journal
+  "Reads the journal at `path` into a `{:name :journal :entities :blocks}` map.
+  `:entities` holds the `{:title :props}` of its pre-block and blocks that have
+  properties, where `:title` is their non-property text, and `:blocks` counts
+  its other non-empty blocks"
+  [path day]
+  (let [groups (for [lines (split-blocks (str/split-lines (slurp (fs/file path))))]
+                 {:title (str/trim (str/join "\n" (remove #(or (str/blank? %) (re-matches property-line-re %)) lines)))
+                  :props (parse-properties lines)})
+        {entities true others false} (group-by (comp boolean seq :props) groups)]
+    {:name (page-name path) :journal day :entities (vec entities)
+     :blocks (count (remove (comp str/blank? :title) others))}))
 
 (defn- page-entries
   "Reads every page under `graph-dir`/pages (see [[read-page]])"
@@ -1034,39 +1071,63 @@
           {:properties {} :errors []}
           props))
 
+(defn- resolve-node
+  "Resolves the tags and properties of a page or journal entity, given its
+  properties `props`, to the `[source key]` refs they import as. Returns
+  `{:tags :properties :errors}`"
+  [lookups my-index props]
+  (let [tags (map (fn [t] [t (get-in lookups [:classes (lookup-key t)])])
+                  (mapcat split-values (keep props tag-property-keys)))
+        {:keys [properties errors]}
+        (resolve-properties lookups my-index
+                            (apply dissoc props "alias" (concat tag-property-keys ignored-page-properties)))]
+    {:tags (distinct (keep second tags))
+     :properties properties
+     :errors (into (mapv #(str "Unknown tag " (first %)) (remove second tags)) errors)}))
+
 (defn- resolve-page
-  "Resolves a [[read-page]] page's tags and properties to the `[source key]`
-  refs they import as. Returns `{:title :blocks :tags :properties :alias :errors}`"
-  [lookups my-index {page-title :name :keys [props blocks]}]
-  (if-let [ontology-type (#{"Class" "Property"} (get props "type"))]
-    {:title page-title :errors [(str "Is a " ontology-type " page. Use add for it instead")]}
-    (let [tags (map (fn [t] [t (get-in lookups [:classes (lookup-key t)])])
-                    (mapcat split-values (keep props tag-property-keys)))
-          {:keys [properties errors]}
-          (resolve-properties lookups my-index
-                              (apply dissoc props "alias" (concat tag-property-keys ignored-page-properties)))]
-      {:title page-title
-       :blocks blocks
-       :tags (distinct (keep second tags))
-       :properties properties
-       :alias (some-> (get props "alias") split-values seq vec)
-       :errors (into (mapv #(str "Unknown tag " (first %)) (remove second tags)) errors)})))
+  "Resolves a [[read-page]] page's tags and properties, or those of each of a
+  [[read-journal]] journal's entities, to the `[source key]` refs they import
+  as. Returns `{:title :blocks :tags :properties :alias :errors}` for a page
+  and `{:title :journal :blocks :entities :errors}` for a journal"
+  [lookups my-index {page-title :name :keys [props blocks journal entities]}]
+  (cond
+    journal
+    (let [entities (mapv #(assoc (resolve-node lookups my-index (:props %)) :title (:title %)) entities)]
+      {:title page-title :journal journal :blocks blocks
+       :entities (mapv #(dissoc % :errors) entities)
+       :errors (into [] (mapcat :errors) entities)})
+
+    (#{"Class" "Property"} (get props "type"))
+    {:title page-title :errors [(str "Is a " (get props "type") " page. Use add for it instead")]}
+
+    :else
+    (assoc (resolve-node lookups my-index props)
+           :title page-title
+           :blocks blocks
+           :alias (some-> (get props "alias") split-values seq vec))))
 
 (defn- find-page
-  "Reads page `page-arg` from `dirs`' graphs, matching file names
-  case-insensitively. Errors if no graph has it or graphs disagree on its
-  properties"
-  [dirs page-arg]
-  (let [found (for [dir dirs
-                    path (fs/glob (fs/path dir "pages") "*.md")
-                    :when (= (str/lower-case page-arg) (str/lower-case (page-name path)))]
-                [(str (fs/file-name dir)) (read-page path)])]
-    (cond
-      (empty? found)
-      (cli-util/error "Page" (pr-str page-arg) "not found in graphs:" (str/join ", " (map fs/file-name dirs)))
-      (< 1 (count (distinct (map (comp :props second) found))))
-      (cli-util/error "Page" (pr-str page-arg) "has different properties in graphs:" (str/join ", " (map first found)))
-      :else (second (first found)))))
+  "Reads page or journal `page-arg`, a name or a file path, from `dirs`'
+  graphs, matching file names case-insensitively. Errors if graphs disagree
+  on its properties or if no graph has it, unless `optional?` when it returns
+  nil instead"
+  ([dirs page-arg] (find-page dirs page-arg false))
+  ([dirs page-arg optional?]
+   (let [arg-name (str/lower-case (cond-> page-arg (str/ends-with? page-arg ".md") page-name))
+         found (for [dir dirs
+                     path (concat (fs/glob (fs/path dir "pages") "*.md") (fs/glob (fs/path dir "journals") "*.md"))
+                     :when (= arg-name (str/lower-case (page-name path)))]
+                 [(str (fs/file-name dir))
+                  (if-let [day (file-journal-day path)] (read-journal path day) (read-page path))])]
+     (cond
+       (and (empty? found) optional?)
+       nil
+       (empty? found)
+       (cli-util/error "Page" (pr-str page-arg) "not found in graphs:" (str/join ", " (map fs/file-name dirs)))
+       (< 1 (count (distinct (map (comp (juxt :props :entities) second) found))))
+       (cli-util/error "Page" (pr-str page-arg) "has different properties in graphs:" (str/join ", " (map first found)))
+       :else (second (first found))))))
 
 (defn- error-if-unresolved
   "Errors listing every resolved page's errors"
@@ -1074,21 +1135,113 @@
   (when-let [errors (seq (for [{:keys [title errors]} pages, e errors] (str "  " title ": " e)))]
     (cli-util/error (str/join "\n" (cons "Unable to import these pages:" errors)))))
 
+(defn- page-nodes
+  "Returns the nodes resolved `pages` import tags and properties onto: each
+  page, or each entity of a journal"
+  [pages]
+  (mapcat #(or (:entities %) [%]) pages))
+
+(defn- default-value?
+  "Returns true if a resolved `[ref value]` property is a :default text value,
+  which can have page refs"
+  [my-index [ref v]]
+  (and (string? v) (= :default (:logseq.property/type (ref-property-entry my-index ref)))))
+
+(defn- page-texts
+  "Returns the texts of resolved `page` that can have page refs: its entities'
+  titles and its nodes' :default property values"
+  [my-index page]
+  (concat (map :title (:entities page))
+          (for [node (page-nodes [page])
+                [_ v :as prop] (:properties node)
+                :when (default-value? my-index prop)]
+            v)))
+
+(defn- update-texts
+  "Applies `f` to each of resolved `page`'s [[page-texts]]"
+  [my-index f page]
+  (let [update-props (fn [node]
+                       (update node :properties
+                               (fn [props]
+                                 (into {} (map (fn [[ref v :as prop]] [ref (cond-> v (default-value? my-index prop) f)]))
+                                       props))))]
+    (if (:journal page)
+      (update page :entities (partial mapv #(-> % update-props (update :title f))))
+      (update-props page))))
+
+(defn- ref-titles
+  "Maps the lower-cased name of each page that `texts` reference as [[name]]
+  to its first title, ignoring [[uuid]] refs"
+  [texts]
+  (reduce (fn [m title] (update m (str/lower-case title) #(or % title)))
+          {}
+          (remove parse-uuid (mapcat #(map second (re-seq page-ref-re %)) texts))))
+
+(defn- page-names
+  "Returns the lower-cased titles of resolved `pages` that aren't journals"
+  [pages]
+  (set (keep #(when-not (:journal %) (str/lower-case (:title %))) pages)))
+
+(defn- content-refs
+  "Resolves the pages that resolved `pages` reference as [[name]] in their
+  texts. A page in `graph`, matched case-insensitively, is linked by its uuid.
+  Any other page gets a new uuid and is imported from `dirs`' graphs, along
+  with the pages it references, or is created when they don't have it.
+  Returns `{:uuids {name uuid} :new {name title} :pages [page]}` where
+  `:pages` are the resolved referenced pages to import"
+  [{:keys [my-index lookups dirs graph]} pages]
+  (loop [refs {:uuids {} :new {} :pages []}
+         todo pages]
+    (let [titles (apply dissoc (ref-titles (mapcat #(page-texts my-index %) todo)) (keys (:uuids refs)))
+          existing (logseq-util/page-name-uuids graph (keys titles))
+          new (apply dissoc titles (keys existing))
+          imported (page-names (into pages (:pages refs)))
+          referenced (keep (fn [[n title]]
+                             (when-not (imported n)
+                               (some->> (find-page dirs title true)
+                                        (resolve-page lookups my-index)
+                                        (#(assoc % :referenced? true)))))
+                           new)
+          refs' (-> refs
+                    (update :uuids merge existing (zipmap (keys new) (repeatedly random-uuid)))
+                    (update :new merge new)
+                    (update :pages into referenced))]
+      (if (seq referenced) (recur refs' referenced) refs'))))
+
+(defn- replace-page-refs
+  "Replaces each [[name]] in `s` with its [[uuid]] in `uuids`, as Logseq DB
+  graphs store page refs"
+  [uuids s]
+  (str/replace s page-ref-re (fn [[ref title]] (if-let [uuid (uuids (str/lower-case title))] (str "[[" uuid "]]") ref))))
+
+(defn- node-attrs
+  "Returns the `:build/tags` and `:build/properties` of a resolved page or entity"
+  [{:keys [tags properties]}]
+  (cond-> {}
+    (seq tags) (assoc :build/tags (set (map #(ref-ident :classes %) tags)))
+    (seq properties) (assoc :build/properties (update-keys properties #(ref-ident :properties %)))))
+
 (defn- page-entry
   "Builds a resolved page's `:pages-and-blocks` entries: its alias pages, then
-  the page with its tags, properties and aliases"
-  [{:keys [title tags properties alias]}]
-  (let [{alias-page-entries :pages alias-refs :alias} (some-> alias alias-pages)]
-    (conj (or alias-page-entries [])
-          {:page (cond-> {:block/title title}
-                   (seq tags) (assoc :build/tags (set (map #(ref-ident :classes %) tags)))
-                   (seq properties) (assoc :build/properties (update-keys properties #(ref-ident :properties %)))
-                   alias-refs (assoc :block/alias alias-refs))})))
+  the page with its tags, properties and aliases. A journal's entry has a
+  block for each entity. `new-uuids` maps the lower-cased titles of new pages
+  that texts reference to their uuids"
+  [new-uuids {:keys [title journal entities alias] :as page}]
+  (if journal
+    [{:page {:build/journal journal}
+      :blocks (mapv #(merge {:block/title (:title %)} (node-attrs %)) entities)}]
+    (let [{alias-page-entries :pages alias-refs :alias} (some-> alias alias-pages)
+          uuid (new-uuids (str/lower-case title))]
+      (conj (or alias-page-entries [])
+            {:page (cond-> (merge {:block/title title} (node-attrs page))
+                     alias-refs (assoc :block/alias alias-refs)
+                     uuid (assoc :block/uuid uuid :build/keep-uuid? true))}))))
 
 (defn- pages-edn
   "Builds the import EDN for resolved `pages`, declaring each property they
-  set since the import requires it, even for existing properties"
-  [my-index pages]
+  set since the import requires it, even for existing properties. Creates the
+  new pages of [[content-refs]] `refs` that aren't imported pages"
+  [my-index pages {:keys [uuids new]}]
   (let [declarations (into {}
                            (comp (mapcat (comp keys :properties))
                                  (distinct)
@@ -1096,8 +1249,11 @@
                                  (map (fn [[_ k :as ref]]
                                         [(ref-ident :properties ref)
                                          (anchor-entry (ref-property-entry my-index ref) (name k))])))
-                           pages)]
-    (cond-> {:pages-and-blocks (into [] (mapcat page-entry) pages)}
+                           (page-nodes pages))
+        imported (page-names pages)
+        ref-pages (for [[n title] new :when (not (imported n))]
+                    {:page {:block/title title :block/uuid (uuids n) :build/keep-uuid? true}})]
+    (cond-> {:pages-and-blocks (into (vec ref-pages) (mapcat #(page-entry (select-keys uuids (keys new)) %)) pages)}
       (seq declarations) (assoc :properties declarations))))
 
 (defn- refs-of [source refs] (keep (fn [[s k]] (when (= source s) k)) refs))
@@ -1107,11 +1263,14 @@
   properties they use that aren't in `graph`: tagaholic.me ones through
   [[build-add-edn]], and schema.org ones plus the schema.org classes and
   properties new tagaholic.me ones need through
-  [[cldwalker.bb-clis.bin.logseq-schema/add-edn]]. Returns a map of
-  `:new-classes`, `:new-props` and `:edn`"
-  [my-index graph pages]
-  (let [tag-refs (distinct (mapcat :tags pages))
-        prop-refs (remove (comp #{:logseq} first) (distinct (mapcat (comp keys :properties) pages)))
+  [[cldwalker.bb-clis.bin.logseq-schema/add-edn]]. Page refs in texts become
+  uuid refs of [[content-refs]] `refs`. Returns a map of `:new-classes`,
+  `:new-props` and `:edn`"
+  [my-index graph pages refs]
+  (let [pages (mapv #(update-texts my-index (partial replace-page-refs (:uuids refs)) %) pages)
+        nodes (page-nodes pages)
+        tag-refs (distinct (mapcat :tags nodes))
+        prop-refs (remove (comp #{:logseq} first) (distinct (mapcat (comp keys :properties) nodes)))
         required (schema-requirements my-index (refs-of :tagaholic tag-refs) (refs-of :tagaholic prop-refs))
         existing (logseq-util/existing-idents graph (concat (map #(ref-ident :classes %) tag-refs)
                                                             (map #(ref-ident :properties %) prop-refs)
@@ -1128,28 +1287,64 @@
                                              (map schema-property-ident (:new-props schema-add))))))]
     {:new-classes (concat (:new-classes schema-add) (:new-classes my-add))
      :new-props (concat (:new-props schema-add) (:new-props my-add))
-     :edn (merge-import-edns [(:edn schema-add) (:edn my-add) (pages-edn my-index pages)])}))
+     :edn (merge-import-edns [(:edn schema-add) (:edn my-add) (pages-edn my-index pages refs)])}))
+
+(defn- fetch-titles
+  "Titles each journal entity of resolved `pages` that has a url but no title
+  with the url's fetched title, or Untitled"
+  [pages]
+  (mapv (fn [page]
+          (cond-> page
+            (:journal page)
+            (update :entities
+                    (partial mapv (fn [{:keys [title properties] :as entity}]
+                                    (if-let [url (and (str/blank? title) (get properties [:schema :url]))]
+                                      (assoc entity :title (or (html/fetch-title url) "Untitled"))
+                                      entity))))))
+        pages))
+
+(defn- print-import-plan
+  "Prints what importing resolved `pages`, with the [[content-refs]] `refs`
+  they need, adds"
+  [pages {:keys [new]} new-classes new-props]
+  (let [{referenced true arg-pages false} (group-by (comp boolean :referenced?) pages)
+        created (vals (apply dissoc new (page-names pages)))]
+    (println "Importing" (count arg-pages) (logseq-migrate/pluralize arg-pages "page" "pages") "and adding"
+             (count new-classes) (logseq-migrate/pluralize new-classes "class" "classes") "and"
+             (count new-props) (logseq-migrate/pluralize new-props "property" "properties") "-"
+             (into (vec new-classes) new-props))
+    (when (seq referenced)
+      (println "Adding" (count referenced) "referenced" (logseq-migrate/pluralize referenced "page" "pages") "-"
+               (mapv :title referenced)))
+    (when (seq created)
+      (println "Creating" (count created) "referenced" (logseq-migrate/pluralize created "page" "pages")
+               "not found in graphs -" (vec created)))))
 
 (defn- print-imported [pages]
-  (doseq [{:keys [title blocks]} pages]
-    (println (str "Imported page '" title "'"
+  (doseq [{:keys [title blocks journal entities referenced?]} pages]
+    (println (str (cond
+                    journal (str "Imported journal '" title "' with " (count entities) " "
+                                 (logseq-migrate/pluralize entities "entity" "entities"))
+                    referenced? (str "Imported referenced page '" title "'")
+                    :else (str "Imported page '" title "'"))
                   (when (pos? blocks)
                     (str ", skipping its " blocks " " (logseq-migrate/pluralize (range blocks) "block" "blocks")))))))
 
 (defn- import-pages
   "Imports pages `args`, found in the graphs of `:directory`, into `:graph`
-  with their tags and properties, or prints their EDN when `:pretend` is set"
+  with their tags and properties, plus the pages they reference that
+  `:graph` doesn't have, or prints their EDN when `:pretend` is set"
   [args {:keys [graph pretend directory]}]
   (let [my-index (read-my-index)
         lookups (import-lookups my-index)
         dirs (directory-graph-dirs directory)
         pages (mapv #(resolve-page lookups my-index (find-page dirs %)) (distinct args))
         _ (error-if-unresolved pages)
-        {:keys [new-classes new-props edn]} (build-import-edn my-index graph pages)]
-    (println "Importing" (count pages) (logseq-migrate/pluralize pages "page" "pages") "and adding"
-             (count new-classes) (logseq-migrate/pluralize new-classes "class" "classes") "and"
-             (count new-props) (logseq-migrate/pluralize new-props "property" "properties") "-"
-             (into (vec new-classes) new-props))
+        refs (content-refs {:my-index my-index :lookups lookups :dirs dirs :graph graph} pages)
+        _ (error-if-unresolved (:pages refs))
+        pages (fetch-titles (into pages (:pages refs)))
+        {:keys [new-classes new-props edn]} (build-import-edn my-index graph pages refs)]
+    (print-import-plan pages refs new-classes new-props)
     (if pretend
       (pprint/pprint edn)
       (do (logseq-util/import-edn graph edn)
@@ -1166,7 +1361,7 @@
   {:graph (:graph add-spec)
    :pretend (:pretend add-spec)
    :directory (assoc directory-option :desc "Directory of Logseq markdown graphs, or a single graph, to find pages in")
-   :args {:coerce [:string] :desc "Pages to import"}})
+   :args {:coerce [:string] :desc "Pages or journals to import, by name or file e.g. journals/2026_01_16.md"}})
 
 ;; ---- migrate ----
 
@@ -1204,8 +1399,13 @@
     :spec import-spec
     :args->opts (repeat :args)
     :doc "Import pages from the graphs in --directory with their tags and
-  properties but not their blocks. Tags and properties not in the graph yet
-  are added from tagaholic-me-index.edn or schema.org."}
+  properties but not their blocks. A journal's blocks with properties, and its
+  page properties, are imported as tagged blocks instead, titled by their
+  url's fetched title when they have none. Page refs in titles and text
+  properties link to existing pages, matched case-insensitively. A referenced
+  page not in the graph is imported from --directory, or created when it isn't
+  there. Tags and properties not in the graph yet are added from
+  tagaholic-me-index.edn or schema.org."}
    {:cmds ["update"]
     :fn update-command
     :spec update-spec

@@ -3,6 +3,7 @@
             [bin.logseq-migrate-fake :as fake]
             [cldwalker.bb-clis.bin.logseq-my-schema :as my-schema]
             [cldwalker.bb-clis.cli :as cli-util]
+            [cldwalker.bb-clis.util.html :as html]
             [cldwalker.bb-clis.util.logseq :as logseq-util]
             [clojure.edn :as edn]
             [clojure.string :as str]
@@ -358,19 +359,23 @@
 
 (defn- run-import
   "Runs `logseq-my-schema import -g g -d DIR & args` through `-main`, where DIR
-  holds `graph->pages`, a map of graph name to `{page-name content}`. Runs
-  against [[index]] and a fake Logseq graph with `existing` idents, returning
-  [[bin.logseq-migrate-fake/run]]'s result"
+  holds `graph->pages`, a map of graph name to `{page-name content}`. A page
+  name with a '/', e.g. journals/2026_01_02, is a file path in its graph. Runs
+  against [[index]] and a fake Logseq graph with `existing` idents and
+  `page-uuids`, returning [[bin.logseq-migrate-fake/run]]'s result"
   [graph->pages existing & args]
-  (fs/with-temp-dir [dir {}]
-    (doseq [[graph pages] graph->pages
-            [page content] pages]
-      (fs/create-dirs (fs/path dir graph "pages"))
-      (spit (fs/file dir graph "pages" (str page ".md")) content))
-    (with-redefs-fn {#'my-schema/read-my-index (constantly index)
-                     #'my-schema/read-my-schema-org-index (constantly {:classes {} :properties {}})}
-      #(fake/run {:existing existing}
-                 (fn [] (apply my-schema/-main "import" "-g" "g" "-d" (str dir) args))))))
+  (let [[page-uuids args] (if (map? (first args)) [(first args) (rest args)] [{} args])]
+    (fs/with-temp-dir [dir {}]
+      (doseq [[graph pages] graph->pages
+              [page content] pages
+              :let [file (fs/file dir graph (cond->> (str page ".md") (not (str/includes? page "/")) (str "pages/")))]]
+        (fs/create-dirs (fs/parent file))
+        (spit file content))
+      (with-redefs-fn {#'my-schema/read-my-index (constantly index)
+                       #'my-schema/read-my-schema-org-index (constantly {:classes {} :properties {}})
+                       #'html/fetch-title (fn [url] (str "Title of " url))}
+        #(fake/run {:existing existing :page-uuids page-uuids}
+                   (fn [] (apply my-schema/-main "import" "-g" "g" "-d" (str dir) args)))))))
 
 (defn- page-entry [edn title]
   (some #(when (= title (get-in % [:page :block/title])) (:page %)) (:pages-and-blocks edn)))
@@ -444,6 +449,45 @@
     (is (= "Page \"Widget\" has different properties in graphs: g1, g2"
            (:error (run-import {"g1" {"Widget" widget-page} "g2" {"Widget" "type:: [[Person]]"}}
                                widget-graph-idents "Widget"))))))
+
+(deftest import-journals
+  (let [durham #uuid "00000000-0000-0000-0000-000000000030"
+        {:keys [out error imports]}
+        (run-import {"g1" {"Widget" widget-page
+                           "New" "type:: [[Person]]\ndesc:: Like [[deep]]"
+                           "Deep" "type:: [[Person]]"
+                           "journals/2026_01_27" (str "type:: [[Kid]]\nurl:: https://example.com\n"
+                                                      "desc:: In [[durham]] and [[Missing]]\n\n"
+                                                      "- A [[New]] site\n  type:: [[Person]]\n  forApp:: [[Emacs]]\n"
+                                                      "- just text\n  - nested\n")}}
+                    widget-graph-idents {"durham" durham} "journals/2026_01_27.md")
+        [{[missing-page journal new-page deep-page] :pages-and-blocks}] imports
+        [missing-uuid new-uuid deep-uuid] (map #(get-in % [:page :block/uuid]) [missing-page new-page deep-page])]
+    (is (nil? error))
+    (testing "imports a journal's page properties and blocks with properties as tagged blocks, fetching missing titles"
+      (is (= {:page {:build/journal 20260127}
+              :blocks [{:block/title "Title of https://example.com"
+                        :build/tags #{:tagaholic.me.class/Child}
+                        :build/properties {:schema.property/url "https://example.com"
+                                           :logseq.property/description
+                                           (str "In [[" durham "]] and [[" missing-uuid "]]")}}
+                       {:block/title (str "A [[" new-uuid "]] site")
+                        :build/tags #{:schema.class/Person}
+                        :build/properties {:tagaholic.me.property/forApp #{[:build/page {:block/title "Emacs"}]}}}]}
+             journal))
+      (is (str/includes? out "Imported journal '2026_01_27' with 2 entities, skipping its 2 blocks\n")))
+    (testing "refs an existing page case-insensitively and imports missing ones, and the pages they ref, from the graphs"
+      (is (= {:page {:block/title "New" :block/uuid new-uuid :build/keep-uuid? true
+                     :build/tags #{:schema.class/Person}
+                     :build/properties {:logseq.property/description (str "Like [[" deep-uuid "]]")}}}
+             new-page))
+      (is (= {:page {:block/title "Deep" :block/uuid deep-uuid :build/keep-uuid? true :build/tags #{:schema.class/Person}}}
+             deep-page))
+      (is (str/includes? out "Adding 2 referenced pages - [New Deep]\n"))
+      (is (str/includes? out "Imported referenced page 'New'\n")))
+    (testing "creates a referenced page the graphs don't have"
+      (is (= {:page {:block/title "Missing" :block/uuid missing-uuid :build/keep-uuid? true}} missing-page))
+      (is (str/includes? out "Creating 1 referenced page not found in graphs - [Missing]\n")))))
 
 (deftest import-errors
   (let [graphs {"g1" {"Widget" widget-page
