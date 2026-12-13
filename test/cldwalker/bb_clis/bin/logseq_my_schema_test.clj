@@ -331,8 +331,11 @@
           (str "type:: [[ProgrammingLanguage]], [[Kid]]\nalias:: wd\ndesc:: A thing\nforApp:: [[Emacs]], [[Vim]]\n"
                "birthDate:: 2020-01-02\ncreated-at:: 123\n\n- block one\n  - nested\n-\n"))
     (spit (fs/file dir "g/pages/Bad.md") "type:: Nope\nbogus:: x\nbirthDate:: someday")
-    (let [resolve (fn [page] (#'my-schema/resolve-page (#'my-schema/import-lookups index) index
-                                                       (#'my-schema/find-page [(fs/path dir "g")] page)))]
+    (spit (fs/file dir "g/pages/Child.md") "type:: [[Class]]\nalias:: Youngster")
+    (spit (fs/file dir "g/pages/Tot.md") "type:: [[Youngster]]")
+    (let [dirs [(fs/path dir "g")]
+          resolve (fn [page] (#'my-schema/resolve-page (#'my-schema/import-lookups index dirs) index
+                                                       (#'my-schema/find-page dirs page)))]
       (testing "resolves tags and properties by name or alias, converting values by property type"
         (is (= {:title "Widget"
                 :blocks 2
@@ -345,7 +348,9 @@
                (resolve "widget"))))
       (testing "reports unknown tags and properties and unconvertible values"
         (is (= ["Unknown tag Nope" "Unknown property bogus" "Unable to convert birthDate:: someday to a date value"]
-               (:errors (resolve "Bad"))))))))
+               (:errors (resolve "Bad")))))
+      (testing "resolves a tag by an alias only its Class page in the graph has"
+        (is (= [[:tagaholic :Child]] (:tags (resolve "Tot"))))))))
 
 ;; ---- import acceptance tests ----
 
@@ -432,7 +437,14 @@
       (is (= [] imports))
       (is (= (:imports (run-import graphs widget-graph-idents "Widget"))
              [(edn/read-string (subs out (str/index-of out "{")))]))
-      (is (not (str/includes? out "Imported page"))))))
+      (is (not (str/includes? out "Imported page")))))
+  (testing "doesn't fetch titles for untitled journal blocks, saying so"
+    (let [{:keys [out]} (run-import {"g1" {"Widget" widget-page
+                                           "journals/2026_01_02" "type:: [[Person]]\nurl:: https://example.com"}}
+                                    widget-graph-idents "-n" "journals/2026_01_02.md")]
+      (is (str/includes? out "Not fetching titles for untitled journal blocks since it's slow and this is a pretend run\n"))
+      (is (str/includes? out ":block/title \"\""))
+      (is (not (str/includes? out "Title of"))))))
 
 (deftest import-searches-every-graph
   (testing "finds a page in any graph"
@@ -454,40 +466,37 @@
   (let [durham #uuid "00000000-0000-0000-0000-000000000030"
         {:keys [out error imports]}
         (run-import {"g1" {"Widget" widget-page
-                           "New" "type:: [[Person]]\ndesc:: Like [[deep]]"
-                           "Deep" "type:: [[Person]]"
+                           "New" "type:: [[Person]]\ndesc:: Like [[deeper]]"
+                           "Deep" "type:: [[Person]]\nalias:: deeper"
                            "journals/2026_01_27" (str "type:: [[Kid]]\nurl:: https://example.com\n"
-                                                      "desc:: In [[durham]] and [[Missing]]\n\n"
+                                                      "desc:: In #durham, see https://x.com/a#b\n\n"
                                                       "- A [[New]] site\n  type:: [[Person]]\n  forApp:: [[Emacs]]\n"
-                                                      "- just text\n  - nested\n")}}
+                                                      "- just text\n  - nested\n-\n")}}
                     widget-graph-idents {"durham" durham} "journals/2026_01_27.md")
-        [{[missing-page journal new-page deep-page] :pages-and-blocks}] imports
-        [missing-uuid new-uuid deep-uuid] (map #(get-in % [:page :block/uuid]) [missing-page new-page deep-page])]
+        [{[journal new-page deeper-page deep-page] :pages-and-blocks}] imports
+        [new-uuid deeper-uuid] (map #(get-in % [:page :block/uuid]) [new-page deeper-page])]
     (is (nil? error))
     (testing "imports a journal's page properties and blocks with properties as tagged blocks, fetching missing titles"
       (is (= {:page {:build/journal 20260127}
               :blocks [{:block/title "Title of https://example.com"
                         :build/tags #{:tagaholic.me.class/Child}
                         :build/properties {:schema.property/url "https://example.com"
-                                           :logseq.property/description
-                                           (str "In [[" durham "]] and [[" missing-uuid "]]")}}
+                                           :logseq.property/description (str "In [[" durham "]], see https://x.com/a#b")}}
                        {:block/title (str "A [[" new-uuid "]] site")
                         :build/tags #{:schema.class/Person}
                         :build/properties {:tagaholic.me.property/forApp #{[:build/page {:block/title "Emacs"}]}}}]}
              journal))
       (is (str/includes? out "Imported journal '2026_01_27' with 2 entities, skipping its 2 blocks\n")))
-    (testing "refs an existing page case-insensitively and imports missing ones, and the pages they ref, from the graphs"
+    (testing "refs an existing page case-insensitively and imports missing ones, and the pages they ref by name or alias, from the graphs"
       (is (= {:page {:block/title "New" :block/uuid new-uuid :build/keep-uuid? true
                      :build/tags #{:schema.class/Person}
-                     :build/properties {:logseq.property/description (str "Like [[" deep-uuid "]]")}}}
+                     :build/properties {:logseq.property/description (str "Like [[" deeper-uuid "]]")}}}
              new-page))
-      (is (= {:page {:block/title "Deep" :block/uuid deep-uuid :build/keep-uuid? true :build/tags #{:schema.class/Person}}}
+      (is (= {:page {:block/title "deeper" :block/uuid deeper-uuid :build/keep-uuid? true}} deeper-page))
+      (is (= {:page {:block/title "Deep" :build/tags #{:schema.class/Person} :block/alias #{[:block/uuid deeper-uuid]}}}
              deep-page))
       (is (str/includes? out "Adding 2 referenced pages - [New Deep]\n"))
-      (is (str/includes? out "Imported referenced page 'New'\n")))
-    (testing "creates a referenced page the graphs don't have"
-      (is (= {:page {:block/title "Missing" :block/uuid missing-uuid :build/keep-uuid? true}} missing-page))
-      (is (str/includes? out "Creating 1 referenced page not found in graphs - [Missing]\n")))))
+      (is (str/includes? out "Imported referenced page 'New'\n")))))
 
 (deftest import-errors
   (let [graphs {"g1" {"Widget" widget-page
@@ -497,6 +506,13 @@
       (is (= "Usage: logseq-my-schema import [& PAGES]" (:error (run-import graphs widget-graph-idents)))))
     (testing "errors on a page no graph has"
       (is (= "Page \"Nope\" not found in graphs: g1" (:error (run-import graphs widget-graph-idents "Widget" "Nope")))))
+    (testing "errors on refs to pages neither the graph nor the graphs in --directory have, importing nothing"
+      (let [{:keys [error imports]} (run-import (assoc-in graphs ["g1" "journals/2026_01_02"] "type:: [[Person]]\ndesc:: [[Nope]] and [[Widget]]")
+                                                widget-graph-idents "journals/2026_01_02.md")]
+        (is (= [] imports))
+        (is (= (str "Unable to import these pages since they reference pages not in the graph or --directory:\n"
+                    "  2026_01_02: [[Nope]]")
+               error))))
     (testing "lists every page's unknown tags and properties and ontology pages, importing nothing"
       (let [{:keys [error imports]} (run-import graphs widget-graph-idents "Widget" "Bad" "Gadget")]
         (is (= [] imports))
